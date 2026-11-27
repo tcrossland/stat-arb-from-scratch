@@ -48,7 +48,7 @@ names = ["American", "AMEX"]
 
 [exchanges.bzx]
 code = "Z"
-names = ["BZX", "BATS"]
+names = ["BZX", "Cboe BZ", "BATS"]
 
 [exchanges.iex]
 code = "V"
