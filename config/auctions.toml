@@ -14,10 +14,10 @@ pause_seconds = 0.3   # between tickers, on top of the client's own pacing
 retries = 3
 
 [snapshot]
-# The auction snapshot the report reads, by download date and digest (from its manifest). Both are
-# empty until the first download; the report refuses to run until they are set.
-date = ""
-digest = ""
+# The auction snapshot the report reads, by download date and digest (from its manifest). The
+# report refuses to run without them.
+date = "2026-11-27"
+digest = "38b3f4c5d603a73786f8ddbe5acbf64a214549a46fdecf2eedc1d59948973421"
 
 [compare]
 # Half the smallest sub-dollar tick: a price further than this from the bar's differs, so float

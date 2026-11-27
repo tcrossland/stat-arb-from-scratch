@@ -1,6 +1,6 @@
 # Closes from the listing exchange's auctions
 
-Status: steps 1 to 4 built, 2026-11-27; step 5, the first download and report, is next. The measurement half of the backlog item "Closes from the listing exchange's closing auctions". Adopting auction prices waits for the forward run's review.
+Status: steps 1 to 4 built, 2026-11-27; step 5's download done and pinned, 2026-11-27; its report is next. The measurement half of the backlog item "Closes from the listing exchange's closing auctions". Adopting auction prices waits for the forward run's review.
 
 ## Purpose
 
