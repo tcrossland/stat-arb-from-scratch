@@ -58,7 +58,7 @@ def all_days(
     bar_path: Path,
     tickers: list[str],
     table: pd.DataFrame,
-    codes: dict[str, str],
+    venues: Mapping[str, str],
     etfs: set[str],
     start: dt.date,
     last: dt.date,
@@ -74,7 +74,7 @@ def all_days(
         if bars.empty:
             continue
         held = listings.exchange_on(table, ticker, bars[DATE])
-        days = auction_counts.ticker_days(auctions.read_prints(auction_path, ticker), bars, held.map(codes))
+        days = auction_counts.ticker_days(auctions.read_prints(auction_path, ticker), bars, held, venues)
         kind = auction_counts.ETF if ticker in etfs else auction_counts.STOCK
         frames.append(days.assign(**{TICKER: ticker, auction_counts.KIND: kind}))
     return pd.concat(frames, ignore_index=True)
@@ -106,11 +106,10 @@ def report(
         raise ValueError(f"the bar snapshot holds bars before {b_manifest['end_exclusive']}, not through {s.last}")
     f = data_cfg["factors"]
     etfs = {f["market"], *f["sectors"]}
-    codes = {name: e.code for name, e in s.exchanges.items()}
     left_out = dict(left_out or {})
     listed = set(table[TICKER]) - set(left_out)
     tickers = sorted(set(a_manifest["tickers"]) & listed)
-    days = all_days(a_path, b_path, tickers, table, codes, etfs, s.start, s.last, starts)
+    days = all_days(a_path, b_path, tickers, table, auctions.venues(s.exchanges), etfs, s.start, s.last, starts)
     tables = auction_counts.count_tables(days, s.tolerance)
     state = git_state(root)
     header = {
@@ -124,6 +123,7 @@ def report(
         "Tolerance": f"{s.tolerance}",
         "Commit": f"{state['git_commit']}, {'dirty' if state['git_dirty'] else 'clean'} tree",
     }
+    codes = {name: e.codes for name, e in s.exchanges.items()}
     return auction_counts.render(tables, header, float(cfg["compare"]["flag_share"]), codes)
 
 

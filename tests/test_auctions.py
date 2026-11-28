@@ -128,10 +128,20 @@ def test_the_exchange_check_refuses_a_missing_or_misnamed_code() -> None:
         auctions.check_exchanges(s.exchanges, {k: v for k, v in EXCHANGE_TABLE.items() if k != "N"})
     with pytest.raises(ValueError, match="names code 'P'"):
         auctions.check_exchanges(s.exchanges, {**EXCHANGE_TABLE, "P": "Cboe EDGX"})
+    with pytest.raises(ValueError, match="code 'T' \\(nasdaq\\) is not in Alpaca"):
+        auctions.check_exchanges(s.exchanges, {k: v for k, v in EXCHANGE_TABLE.items() if k != "T"})
+
+
+def test_each_code_maps_to_its_exchange() -> None:
+    v = auctions.venues(settings().exchanges)
+    assert v["Q"] == v["T"] == "nasdaq" and v["P"] == "arca" and len(v) == len(set(v))
 
 
 def test_two_exchanges_with_one_code_are_refused() -> None:
     cfg = load_config("auctions", ROOT)
-    exchanges = {**cfg["exchanges"], "arca": {"code": "N", "names": ["Arca"]}}
-    with pytest.raises(ValueError, match="share a code"):
-        auctions.parse_settings({**cfg, "exchanges": exchanges}, None)
+    for codes in (["N"], ["P", "T"]):
+        exchanges = {**cfg["exchanges"], "arca": {"codes": codes, "names": ["Arca"]}}
+        with pytest.raises(ValueError, match="share a code"):
+            auctions.parse_settings({**cfg, "exchanges": exchanges}, None)
+    with pytest.raises(ValueError, match="no code"):
+        auctions.parse_settings({**cfg, "exchanges": {**cfg["exchanges"], "arca": {"codes": [], "names": ["Arca"]}}}, None)

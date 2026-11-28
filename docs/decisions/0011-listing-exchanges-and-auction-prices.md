@@ -1,7 +1,7 @@
 # 0011: Listing exchanges from SEC EDGAR, and Alpaca's auction prices for measurement
 
 **Date:** 2026-11-27
-**Status:** accepted
+**Status:** accepted, with an amendment of 2026-11-28 on Nasdaq's exchange codes
 
 ## Context
 
@@ -26,3 +26,11 @@ The build takes the consolidated daily bar's open and close. A market-on-open or
 - The list is read after the sample ends, so a move between 2026-11-13 and the day it was read is a transfer in the file, dated after the sample. Reading a listing directory after the forward run began reads no price, volume or return of a forward session.
 - The listing exchange is a fact about each ticker and is committed with its sources. A change to it needs no download, only a new report run.
 - The NYSE-group exchanges are told apart by the listing check, not by the SEC file. A stock listed on NYSE American or NYSE Arca would be flagged in every year.
+
+## Amendment, 2026-11-28: an exchange may print under several codes
+
+The first report's listing check flagged almost every Nasdaq-listed stock from 2016 to 2022, with its largest closing print on code `T`, which Alpaca names "NASDAQ Int", and none on `Q`. In the snapshot Nasdaq's closing crosses carry `T` until 2023 and `Q` from April 2021, with both on many days between. Item 4's check did its job: the code map, not the listings, was wrong.
+
+- Each listing exchange in `config/auctions.toml` takes a list of codes, and Nasdaq takes `Q` and `T`. The exchange check runs on every code.
+- Prints are matched to exchanges before anything is counted, so two codes of one exchange are one exchange: in the listing check, in the largest closing print and in its ties.
+- This changes which prints count as the listing exchange's, and chooses nothing from the comparisons. The report is rerun from a clean tree before it is committed.

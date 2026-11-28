@@ -27,29 +27,30 @@ tolerance = 0.00005
 # the listed one on at least this share of its days.
 flag_share = 0.5
 
-# Each listing exchange of config/listings.toml, with Alpaca's code for it (`x` in a print) and words
-# one of which Alpaca's own name for the code contains. The report checks both against the exchange
-# table kept in the snapshot and refuses a mismatch.
+# Each listing exchange of config/listings.toml, with Alpaca's codes for it (`x` in a print) and words
+# one of which Alpaca's own name for each code contains. The report checks both against the exchange
+# table kept in the snapshot and refuses a mismatch. Nasdaq's own auction prints carry `T` until 2023
+# and `Q` from April 2021 (the first report's listing check), so it has both.
 [exchanges.nyse]
-code = "N"
+codes = ["N"]
 names = ["New York Stock Exchange"]
 
 [exchanges.nasdaq]
-code = "Q"
+codes = ["Q", "T"]
 names = ["Nasdaq"]
 
 [exchanges.arca]
-code = "P"
+codes = ["P"]
 names = ["Arca"]
 
 [exchanges.american]
-code = "A"
+codes = ["A"]
 names = ["American", "AMEX"]
 
 [exchanges.bzx]
-code = "Z"
+codes = ["Z"]
 names = ["BZX", "Cboe BZ", "BATS"]
 
 [exchanges.iex]
-code = "V"
+codes = ["V"]
 names = ["IEX", "Investors"]
