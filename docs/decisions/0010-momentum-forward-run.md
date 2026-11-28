@@ -1,7 +1,7 @@
 # 0010: A momentum forward run beside the reversal run
 
 **Date:** 2026-11-25
-**Status:** accepted, with an amendment of 2026-11-26 to item 6
+**Status:** accepted, with amendments of 2026-11-26 to item 6 and 2026-11-28 to item 8
 
 ## Context
 
@@ -49,3 +49,9 @@ Three facts constrain it:
 ## Amendment, 2026-11-26: which snapshot the job reads
 
 Item 6 has the job read the snapshot named for the run day, and item 4 has a late session read the snapshot the reversal ledger records for it. The job, as built before its first run, follows item 4 for every session: each due session is read from the snapshot the reversal ledger records for it, and a session that ledger has not recorded is not processed. For a session processed on time the two snapshots are the same one. Item 6 is otherwise unchanged: the job never downloads, and it runs after the reversal job. The [plan](../plans/momentum-forward-run.md), step 3, gives the reason: under item 6's wording, a session missed on its run day could later be read from bars the reversal run did not see.
+
+## Amendment, 2026-11-28: the momentum run's drift report
+
+Item 8 lets three programs read the forward days: the reversal run's daily job, its drift report and the momentum job. The consequences defer a drift report for momentum to the first weekly pull request that carries momentum's notes, and that pull request is due. Item 8 now names a fourth reader, the momentum run's drift report (`statarb.paper.momentum drift`), and nothing else.
+
+It reads what the reversal run's drift report reads for that run: each path's ledger and run log, the tables the momentum job built from the latest snapshot it read, and the reference tables from the pinned snapshot. It also reads the reversal run's ledger, to check that each momentum ledger day was built from the snapshot the reversal ledger records for that session (item 6, as amended). It downloads nothing and writes only its reports, in `reports/phase-08/forward/drift/`. It changes no setting of item 2 and no frozen record. The [plan](../plans/momentum-drift-report.md) gives its design.

@@ -50,7 +50,7 @@ The expectation, stated before any run: momentum probably does not clear the bar
 
 - **Reversal's unread years, 2000 to 2015.** Every reversal configuration was chosen on 2016 to 2025 and none has seen these years. They are read once, as the phase 5 holdout was.
 - **Momentum, 2000 to 2026-11-13.** No year is unseen for momentum, since its record over this period is published. Its protection is a configuration fixed in advance and a small number of paths, not a holdout.
-- **No day from 2026-11-16 on,** as in phase 7, unless the forward run has ended and its review has released them. The one exception is the momentum forward run's job (record 0010), which reads them as the reversal run's daily job does.
+- **No day from 2026-11-16 on,** as in phase 7, unless the forward run has ended and its review has released them. The one exception is the momentum forward run's job and its drift report (record 0010, item 8 as amended on 2026-11-28), which read them as the reversal run's daily job and drift report do.
 - **Warm-up.** The first signal date follows from the longest window, so momentum's first book is about a year after the first bar.
 
 ## Scope
