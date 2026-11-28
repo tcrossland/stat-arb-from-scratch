@@ -10,10 +10,6 @@ Deferred work, variants and open questions: anything not being built now.
 - The list is walked at each phase review, and whenever a trigger arrives or the backlog is triaged. An item leaves by being taken up in a brief or a plan, turned into a decision record if it changes scope, data source or methodology, retriggered, or deleted. The review, or the commit that changes the backlog, says which.
 - An item's title is fixed once written: reviews and decision records refer to items by title.
 
-## Now
-
-- The measurement half of "Closes from the listing exchange's closing auctions": [the plan](plans/auction-closes.md).
-
 ## Next
 
 ### During the forward run
@@ -61,8 +57,8 @@ Deferred work, variants and open questions: anything not being built now.
 
 - **Trigger:** the forward run's review, or sooner if a drift report shows a close that is not the listing exchange's closing auction price. Moved from the forward run's decision record by [decision record 0007](decisions/0007-forward-run.md): the run tests whether the live pipeline matches its backtest, which needs the closes the backtest used.
 - **Target:** the forward run's review. "Why the two sources' closes and volumes differ before 2023" uses its auction prices.
-- **Why:** the build takes the consolidated daily bar's close, which can differ from the official close set by the listing exchange's closing auction. How often it differs in this data has not been measured. The same question applies to the open: a market-on-open order fills at the opening auction, and the bar's open need not be that price. The phase 7 cross-check found that Alpaca's close and MarketParquet's differ on up to 1% of stock symbol-days a year before 2022 and on far more of the factor ETFs', with the cause open ([cross-check](../reports/phase-07/cross_check.md)).
-- **Action:** measure first, without changing the build: fetch each ticker's auctions from Alpaca into a raw snapshot of its own, find the listing exchange per ticker from a sourced list with its transfers since 2016, and count by year how often the auction close and open differ from the bar's. Rerun the headline paths with auction prices under an overlay and report the change. Adopting it is a build change after the fact, reported against the current numbers, with an amendment to decision record 0004.
+- **Why:** the build takes the consolidated daily bar's close, which can differ from the official close set by the listing exchange's closing auction. The same question applies to the open: a market-on-open order fills at the opening auction, and the bar's open need not be that price. The phase 7 cross-check found that Alpaca's close and MarketParquet's differ on up to 1% of stock symbol-days a year before 2022 and on far more of the factor ETFs', with the cause open ([cross-check](../reports/phase-07/cross_check.md)).
+- **Action:** the measurement is done, without changing the build ([plan](plans/auction-closes.md), [report](../reports/phase-08/auction_closes.md)). Rerun the headline paths with auction prices under an overlay and report the change. Adopting it is a build change after the fact, reported against the current numbers, with an amendment to decision record 0004.
 
 #### Measured effective spreads
 
