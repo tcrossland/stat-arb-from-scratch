@@ -5,7 +5,9 @@
 
 Writes `reports/phase-06/drift/<last ledger day>.md` and a chart beside it,
 covering the run from its first session to the last ledger day. A rerun with
-no new ledger day rewrites the same report.
+no new ledger day rewrites the same report. The momentum forward run's report
+(`statarb.paper.momentum drift`) is built from the same functions, with the
+measures its strategy has (`measures_for`).
 
 - **Reference.** The frozen path over development, rebuilt on the reference
   tables as the reproduction check rebuilds it
@@ -66,7 +68,7 @@ from statarb.models.run import rule_variant
 from statarb.paper import daily, frozen, ledger, reproduce
 from statarb.paper import sessions as sessions_
 from statarb.paper.config import load_paper_config
-from statarb.paper.day import Panels, backtest_path, strategy_panels
+from statarb.paper.day import Panels, Strategy, backtest_path, strategy_panels
 
 WINDOW = (5.0, 95.0)                      # percentiles of the reference windows: within range
 BAND = (1.0, 99.0)                        # the wide band for P&L
@@ -139,7 +141,7 @@ class Measure:
     group: str                    # what the acceptance criterion it answers to calls it
 
 
-MEASURES = (
+MEASURES: tuple[Measure, ...] = (
     Measure("turnover", "turnover, fraction of capital a day", "book", "mean", WINDOW, True, "turnover"),
     Measure("exposure", "gross exposure, fraction of capital", "book", "mean", WINDOW, True, "book"),
     Measure("signal_sd", "signal, cross-sectional standard deviation", "signal", "mean", WINDOW, False, "signal"),
@@ -149,6 +151,14 @@ MEASURES = (
     Measure("negative", "share of days with a negative slope", "signal", "mean", WINDOW, False, "slope"),
     Measure("net", "net return on capital, summed", "book", "sum", BAND, False, "P&L"),
 )
+
+
+CALIBRATED = ("forecast_sd", "slope", "negative")   # what a strategy with no calibration, as momentum's, has none of
+
+
+def measures_for(strategy: Strategy) -> tuple[Measure, ...]:
+    """Every measure for a calibrated strategy; a momentum strategy's days have no expected move and no slope."""
+    return MEASURES if strategy.momentum is None else tuple(m for m in MEASURES if m.key not in CALIBRATED)
 
 
 @dataclass(frozen=True)
@@ -197,10 +207,11 @@ def with_negative(frame: pd.DataFrame) -> pd.DataFrame:
     return frame.assign(negative=(frame["slope"] < 0).astype("float64").where(frame["slope"].notna()))
 
 
-def comparisons(live_book: pd.DataFrame, live_signal: pd.DataFrame, ref_book: pd.DataFrame, ref_signal: pd.DataFrame, ramp_up: int) -> list[Comparison]:
+def comparisons(live_book: pd.DataFrame, live_signal: pd.DataFrame, ref_book: pd.DataFrame, ref_signal: pd.DataFrame, ramp_up: int,
+                measures: tuple[Measure, ...] = MEASURES) -> list[Comparison]:
     live_signal, ref_signal = with_negative(live_signal), with_negative(ref_signal)
     out = []
-    for m in MEASURES:
+    for m in measures:
         live = (live_book if m.source == "book" else live_signal)[m.key]
         ref = (ref_book if m.source == "book" else ref_signal)[m.key]
         out.append(compare(m, live.iloc[ramp_up:] if m.ramp_up else live, ref))
@@ -342,17 +353,73 @@ class Drift:
     ref_book: pd.DataFrame
     ref_signal: pd.DataFrame
     pnl_band: pd.DataFrame
-    slope_band: tuple[float, float]
-    bars: list[tuple[str, str, pd.DataFrame]]   # (old, new, changes)
+    slope_band: tuple[float, float] | None      # None for a strategy with no slope
+    bars: list[tuple[str, str, pd.DataFrame]] | None   # (old, new, changes); None where the reversal run's report has them
     decisions: pd.DataFrame
     runs: dict[str, Any]
     lagging: list[pd.Timestamp]
     missing_returns: pd.Series
-    source_failed: dict[str, list[str]]
+    source_failed: dict[str, list[str]] | None  # None where the reversal run's report has them
     config_hashes: list[str]
     dirty_days: list[pd.Timestamp]
     snapshot: str                               # the daily snapshot the live panels were rebuilt on
     ramp_up: int
+    run: str = "forward run"                    # what the heading calls the run
+    command: str = "uv run python -m statarb.paper.drift"
+    snapshots_apart: pd.DataFrame | None = None   # momentum: ledger days not read from the reversal ledger's snapshot
+
+    @property
+    def calibrated(self) -> bool:
+        """Whether the strategy has an expected move and a slope to report."""
+        return any(c.measure.key in CALIBRATED for c in self.comparisons)
+
+
+def ramp_up(panels: Panels, strategy: Strategy) -> int:
+    """Sessions the turnover and exposure comparisons leave out while the book fills from flat.
+
+    A momentum book holds `holding_days` slices, each decided at a close and
+    filled at the next open, so it is held whole into the day after the last
+    slice fills: it leaves out one session more than it holds slices. The
+    reversal run's report leaves out its rule variant's holding period, as it
+    always has.
+    """
+    if strategy.momentum is not None:
+        return strategy.momentum.holding_days + 1
+    return rule_variant(panels.plab, strategy.forecast).holding_days
+
+
+def against_reference(frame: pd.DataFrame, panels: Panels, ref: Panels, strategy: Strategy, ramp_up: int) -> dict[str, Any]:
+    """The `Drift` fields that compare a ledger and its rebuilt panels with the reference path's panels."""
+    days = sorted(frame[DATE].unique())
+    ref_signal = panel_measures(ref).iloc[ref.start :]
+    ref_book = backtest_path(ref, strategy).daily[["turnover", "exposure", "net"]]
+    live_signal = panel_measures(panels).loc[days]
+    live_book = book_measures(frame)
+    dates = ref.dates
+    return {
+        "reference_span": (dates[ref.start], dates[-1]),
+        "comparisons": comparisons(live_book, live_signal, ref_book, ref_signal, ramp_up, measures_for(strategy)),
+        "live_book": live_book,
+        "live_signal": live_signal,
+        "ref_book": ref_book,
+        "ref_signal": ref_signal,
+        "pnl_band": band_by_day(ref_book["net"], len(days), BAND),
+        "decisions": decision_changes(frame, panels),
+    }
+
+
+def operations(frame: pd.DataFrame, runs: Path, calendar: str, first: pd.Timestamp, run_time: dt.time, now: dt.datetime) -> dict[str, Any]:
+    """The `Drift` fields from the run log and the ledger's own columns."""
+    last = pd.Timestamp(frame[DATE].max())
+    sessions = sessions_.market_sessions(calendar, first, pd.Timestamp(sessions_.run_day(now, run_time)))
+    per_day = frame.groupby(DATE).first()
+    return {
+        "runs": run_summary(experiments.read(runs)),
+        "lagging": list(sessions_.due(sessions, now, first, last, run_time)),
+        "missing_returns": per_day["missing_returns"].loc[lambda s: s > 0],
+        "config_hashes": sorted(per_day["config_hash"].unique()),
+        "dirty_days": list(per_day.index[per_day["git_dirty"].astype(bool)]),
+    }
 
 
 def read_ledger(root: Path) -> pd.DataFrame:
@@ -390,49 +457,29 @@ def drift(root: Path, now: dt.datetime) -> Drift | None:
     rules = price_rules(source, root)
     pc = load_paper_config(root)
     first = pc.run.first
-    days = sorted(frame[DATE].unique())
-    last = pd.Timestamp(days[-1])
+    last = pd.Timestamp(frame[DATE].max())
     strategy = frozen.load_strategy(root)
 
     # Reference: the frozen path over development on the reference tables.
     entry = reproduce.frozen_entry(root)
     ref = reproduce.frozen_panels(reference_tables(root), strategy, entry)
-    ref_signal = panel_measures(ref).iloc[ref.start :]
-    ref_book = backtest_path(ref, strategy).daily[["turnover", "exposure", "net"]]
 
     # Live: the ledger, and the panels rebuilt on the latest daily snapshot.
     snapshot, tables = latest_tables(paper)
     panels = strategy_panels(tables, last, first, strategy)
-    live_signal = panel_measures(panels).loc[days]
-    live_book = book_measures(frame)
-    ramp_up = rule_variant(panels.plab, strategy.forecast).holding_days
-
-    sessions = sessions_.market_sessions(pc.run.calendar, first, pd.Timestamp(sessions_.run_day(now, pc.run.run_time)))
-    lagging = list(sessions_.due(sessions, now, first, last, pc.run.run_time))
+    compared = against_reference(frame, panels, ref, strategy, ramp_up(panels, strategy))
     per_day = frame.groupby(DATE).first()
-    dates = ref.dates
     return Drift(
         last=last,
         first=first,
         entry=entry["config_id"],
-        reference_span=(dates[ref.start], dates[-1]),
-        comparisons=comparisons(live_book, live_signal, ref_book, ref_signal, ramp_up),
-        live_book=live_book,
-        live_signal=live_signal,
-        ref_book=ref_book,
-        ref_signal=ref_signal,
-        pnl_band=band_by_day(ref_book["net"], len(days), BAND),
-        slope_band=tuple(float(x) for x in np.nanpercentile(ref_signal["slope"], WINDOW)),
+        **compared,
+        slope_band=tuple(float(x) for x in np.nanpercentile(compared["ref_signal"]["slope"], WINDOW)),
         bars=[(a.name, b.name, bar_changes(a, b, rules)) for a, b in snapshot_pairs(raw_root, source, cfg["source"]["snapshot"])],
-        decisions=decision_changes(frame, panels),
-        runs=run_summary(experiments.read(paper / daily.RUNS)),
-        lagging=lagging,
-        missing_returns=per_day["missing_returns"].loc[lambda s: s > 0],
         source_failed=source_failures(sorted(per_day["snapshot"].unique()), raw_root, source, rules),
-        config_hashes=sorted(per_day["config_hash"].unique()),
-        dirty_days=list(per_day.index[per_day["git_dirty"].astype(bool)]),
+        **operations(frame, paper / daily.RUNS, pc.run.calendar, first, pc.run.run_time, now),
         snapshot=snapshot,
-        ramp_up=ramp_up,
+        ramp_up=ramp_up(panels, strategy),
     )
 
 

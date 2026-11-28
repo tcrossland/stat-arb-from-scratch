@@ -5,7 +5,7 @@ The forward run trades the strategy frozen by [decision record 0007](decisions/0
 - **The daily job,** `statarb.paper.daily`, downloads the day's snapshot and processes every due session into the ledger. It also writes a daily note and backs the ledger up.
 - **The weekly drift report,** `statarb.paper.drift`, compares the run with its backtest.
 
-A third job, the momentum forward run of [decision record 0010](decisions/0010-momentum-forward-run.md), steps two momentum strategies through the same sessions, each from the snapshot the daily job read for it (section 7). None places an order anywhere.
+A third job, the momentum forward run of [decision record 0010](decisions/0010-momentum-forward-run.md), steps two momentum strategies through the same sessions, each from the snapshot the daily job read for it, and a fourth writes their weekly drift report (section 7). None places an order anywhere.
 
 ## What the host needs
 
@@ -98,11 +98,11 @@ The drift report downloads nothing and needs no keys.
 
 ```sh
 #!/bin/sh
-# The forward run's jobs: stat-arb-job daily|drift|momentum [options]
+# The forward run's jobs: stat-arb-job daily|drift|momentum|momentum-drift [options]
 set -eu
 case "${1:-}" in
-    daily|drift|momentum) job=$1; shift ;;
-    *) echo "usage: stat-arb-job daily|drift|momentum [options]" >&2; exit 2 ;;
+    daily|drift|momentum|momentum-drift) job=$1; shift ;;
+    *) echo "usage: stat-arb-job daily|drift|momentum|momentum-drift [options]" >&2; exit 2 ;;
 esac
 cd /path/to/stat-arb-forward
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
@@ -118,10 +118,13 @@ fi
 if [ "$job" = momentum ]; then
     exec /path/to/uv run python -m statarb.paper.momentum daily "$@"
 fi
+if [ "$job" = momentum-drift ]; then
+    exec /path/to/uv run python -m statarb.paper.momentum drift "$@"
+fi
 exec /path/to/uv run python -m "statarb.paper.$job" "$@"
 ```
 
-The momentum job downloads nothing, so it needs no Alpaca keys; `STATARB_MOMENTUM_BACKUP_REMOTE` is its backup's address (section 7).
+The momentum job and its drift report download nothing, so they need no Alpaca keys; `STATARB_MOMENTUM_BACKUP_REMOTE` is its backup's address (section 7).
 
 If a key cannot be read, for instance from a login keychain locked after sleep, the script stops before the job starts. The run log then has no line for that run; the scheduler's log has the error, and the next run retries.
 
@@ -230,7 +233,7 @@ cron skips a time at which the host was off; the next day's run catches up. A sy
 - **Each run** appends a line to `data/paper/runs.jsonl` with its status, the sessions due and processed, the reproduction check, the backup, its duration and its peak memory.
 - **Each stage** writes a line to stderr, and so to `daily.log`, with the UTC time as it starts and its duration as it ends: the frozen check, the price snapshot, its tables, the reproduction check, each session and the backup. A stage with a start line and no end line is the one still running, or the one a crash stopped.
 - **Each processed session** writes a note to `reports/phase-06/daily/`.
-- **The weekly drift report** reads the run log and the ledger, and writes to `reports/phase-06/drift/`.
+- **The weekly drift report** reads the run log and the ledger, and writes to `reports/phase-06/drift/`. The momentum run's writes to `reports/phase-08/forward/drift/<path>/` (section 7).
 
 In Claude Code, the project's `daily-check` skill ([`.claude/skills/daily-check/SKILL.md`](../.claude/skills/daily-check/SKILL.md)) reads these files on a macOS host. It reports whether each scheduled job has run, what it did and what changed since the run before. It only reads.
 
@@ -238,26 +241,26 @@ In Claude Code, the project's `daily-check` skill ([`.claude/skills/daily-check/
 
 ### Each week
 
-After the drift report, commit the week's daily notes of both runs and the report in one pull request: the reversal run's notes and drift report in `reports/phase-06/`, and the momentum run's notes in `reports/phase-08/forward/daily/` ([decision record 0010](decisions/0010-momentum-forward-run.md), item 9). Make the branch in a separate worktree, so the job's clone stays on `main`. Both jobs ignore the three folders when they record whether the tree is clean, so the notes not yet committed do not mark later runs as dirty. Each command changes into the job's clone first, so it can run from any folder; from a development checkout, the same steps would branch from it and copy its notes instead.
+After both drift reports, commit the week's daily notes of both runs and the reports in one pull request: the reversal run's notes and drift report in `reports/phase-06/`, and the momentum run's notes and drift reports in `reports/phase-08/forward/daily/` and `reports/phase-08/forward/drift/` ([decision record 0010](decisions/0010-momentum-forward-run.md), item 9 and the amendment of 2026-11-28). Until the momentum run's first drift report is written, leave `reports/phase-08/forward/drift` out of the commands below and the pull command after them, since `cp` and `mv` stop on a folder that does not exist. Make the branch in a separate worktree, so the job's clone stays on `main`. Both jobs ignore the four folders when they record whether the tree is clean, so the notes not yet committed do not mark later runs as dirty. Each command changes into the job's clone first, so it can run from any folder; from a development checkout, the same steps would branch from it and copy its notes instead.
 
 ```bash
 cd /path/to/stat-arb-forward && git fetch && git worktree add ../stat-arb-week -b docs/week-2026-11-23 origin/main
 ```
 
 ```bash
-cd /path/to/stat-arb-forward && cp -R reports/phase-06/daily reports/phase-06/drift ../stat-arb-week/reports/phase-06/ && cp -R reports/phase-08/forward/daily ../stat-arb-week/reports/phase-08/forward/
+cd /path/to/stat-arb-forward && cp -R reports/phase-06/daily reports/phase-06/drift ../stat-arb-week/reports/phase-06/ && cp -R reports/phase-08/forward/daily reports/phase-08/forward/drift ../stat-arb-week/reports/phase-08/forward/
 ```
 
 ```bash
-cd /path/to/stat-arb-forward && git -C ../stat-arb-week add reports/phase-06/daily reports/phase-06/drift reports/phase-08/forward/daily && git -C ../stat-arb-week commit -m "docs: add the week of 2026-11-23" && git -C ../stat-arb-week push -u origin HEAD
+cd /path/to/stat-arb-forward && git -C ../stat-arb-week add reports/phase-06/daily reports/phase-06/drift reports/phase-08/forward/daily reports/phase-08/forward/drift && git -C ../stat-arb-week commit -m "docs: add the week of 2026-11-23" && git -C ../stat-arb-week push -u origin HEAD
 ```
 
 Open the pull request, then remove the worktree with `cd /path/to/stat-arb-forward && git worktree remove ../stat-arb-week`.
 
-**Pulling `main` into the job's clone.** Once weekly pull requests are merged, `main` holds notes that the clone has as untracked files, and git refuses a pull that would overwrite them. With no job running, neither the daily job, the drift report nor the momentum job, move the three folders aside, pull, and put back the notes `main` does not have yet. Only the momentum run's `daily` folder moves: the frozen records beside it in `reports/phase-08/forward/` are tracked. It is one command, so it can run from any folder: it changes into the clone first, and stops at the first step that fails. Run from a development checkout, the same steps would move that checkout's tracked notes instead. `mkdir` fails if `../stat-arb-aside` is left from an earlier pull; delete it first, once its notes match the clone's.
+**Pulling `main` into the job's clone.** Once weekly pull requests are merged, `main` holds notes that the clone has as untracked files, and git refuses a pull that would overwrite them. With no job running, neither the daily job, the momentum job nor either drift report, move the four folders aside, pull, and put back the notes and reports `main` does not have yet. Only the momentum run's `daily` and `drift` folders move: the frozen records beside them in `reports/phase-08/forward/` are tracked. It is one command, so it can run from any folder: it changes into the clone first, and stops at the first step that fails. Run from a development checkout, the same steps would move that checkout's tracked notes instead. `mkdir` fails if `../stat-arb-aside` is left from an earlier pull; delete it first, once its notes match the clone's.
 
 ```bash
-cd /path/to/stat-arb-forward && mkdir ../stat-arb-aside && mkdir -p ../stat-arb-aside/phase-06 ../stat-arb-aside/phase-08/forward && mv reports/phase-06/daily reports/phase-06/drift ../stat-arb-aside/phase-06/ && mv reports/phase-08/forward/daily ../stat-arb-aside/phase-08/forward/ && git pull --ff-only && rsync -a --ignore-existing ../stat-arb-aside/ reports/
+cd /path/to/stat-arb-forward && mkdir ../stat-arb-aside && mkdir -p ../stat-arb-aside/phase-06 ../stat-arb-aside/phase-08/forward && mv reports/phase-06/daily reports/phase-06/drift ../stat-arb-aside/phase-06/ && mv reports/phase-08/forward/daily reports/phase-08/forward/drift ../stat-arb-aside/phase-08/forward/ && git pull --ff-only && rsync -a --ignore-existing ../stat-arb-aside/ reports/
 ```
 
 Then check that the config still matches the frozen record and that the frozen path still reproduces. A run by hand with no session due skips the reproduction check, so run both checks on their own, offline and without keys, with the raw store that holds the pinned snapshot:
@@ -341,3 +344,11 @@ cd /path/to/stat-arb-forward && uv run --offline --locked python -m statarb.pape
 ```
 
 Both paths' ledger days then name the same snapshot as the reversal ledger's day, which `snapshot` in each ledger shows. A path's `duration_seconds` in its run log counts from the start of the run, so the second path's includes the first's.
+
+**The weekly drift report.** `statarb.paper.momentum drift` writes the reversal run's drift report for each path, to `reports/phase-08/forward/drift/<path>/<last ledger day>.md` with its chart, against the path's development backtest rebuilt on the reference tables. It compares turnover, gross exposure, the signal's spread, the IC and net return; the paths have no calibration slope and no expected move. Turnover and exposure leave out the first 22 sessions, while the 21 slices fill from flat, so until the session of 2026-12-17 they read "not yet measurable". The report rebuilds every ledger day's decision from the latest tables and lists any day not built from the snapshot the reversal ledger records for its session. It leaves out each snapshot against the one before and the source's failed tickers: the reversal run's report lists those for the snapshots both runs read. Like the job, it refuses if a frozen record does not match or a config overlay is set, and takes the momentum job's lock, so it waits for no download and a run that overlaps the job exits with an error and changes nothing. Decision record 0010's [amendment of 2026-11-28](decisions/0010-momentum-forward-run.md#amendment-2026-11-28-the-momentum-runs-drift-report) lets it read the forward days.
+
+**Schedule it after the reversal run's drift report,** on Sundays at 14:45, so the two reports do not run at once. For launchd, `local.stat-arb-forward.momentum-drift.plist` is the drift report's agent of section 5 with `momentum-drift` in place of `drift` in the label and the arguments, the log at `data/paper-momentum/drift.log`, and `Minute` 45. With cron, `45 12 * * 0`. To write it at once:
+
+```bash
+~/bin/stat-arb-job momentum-drift
+```
