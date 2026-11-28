@@ -29,8 +29,15 @@ def prints_of(days: list[dict]) -> pd.DataFrame:
     return auctions.prints([{"auctions": {"AAA": days}}], "AAA")
 
 
-def codes(value: str | None, n: int) -> pd.Series:
+VENUES = {"N": "nyse", "Q": "nasdaq", "T": "nasdaq", "P": "arca"}
+
+
+def listed(value: str | None, n: int) -> pd.Series:
     return pd.Series([value] * n, dtype="object")
+
+
+def days_of(p: pd.DataFrame, b: pd.DataFrame, held: pd.Series) -> pd.DataFrame:
+    return ticker_days(p, b, held, VENUES)
 
 
 def tables_for(days: pd.DataFrame, kind: str = STOCK, ticker: str = "AAA") -> auction_counts.Tables:
@@ -48,11 +55,11 @@ def test_each_auction_price_is_compared_with_the_bar() -> None:
                     closes=[("Q", "6", 11.0, 900.0), ("Q", "M", 11.0, None), ("P", "6", 11.2, 100.0), ("P", "M", 11.2, None)]),
         auction_day(D[1], opens=[("Q", "O", 11.0, 400.0)], closes=[("Q", "6", 12.06, 900.0), ("Q", "M", 12.06, None)]),
     ])
-    days = ticker_days(p, bars([11.0, 12.0, 13.0], [10.0, 11.0, 12.0]), codes("Q", 3))
+    days = days_of(p, bars([11.0, 12.0, 13.0], [10.0, 11.0, 12.0]), listed("nasdaq", 3))
     assert list(days["any_auction"]) == [True, True, False]
     assert list(days["close_cross"].fillna(-1)) == [11.0, 12.06, -1]
     assert list(days["m_listing"]) == [True, True, False] and list(days["m_other"]) == [True, False, False]
-    assert days["largest"].iloc[0] == "Q" and pd.isna(days["official_open"].iloc[1])
+    assert days["largest"].iloc[0] == "nasdaq" and pd.isna(days["official_open"].iloc[1])
     t = tables_for(days)
     assert count(t, "close_cross") == {"compared": 2, "differ": 1, "median_bp": pytest.approx(50.0)}
     assert count(t, "official_open")["compared"] == 1 and count(t, "official_open")["differ"] == 0
@@ -62,7 +69,7 @@ def test_each_auction_price_is_compared_with_the_bar() -> None:
 
 def test_a_difference_within_the_tolerance_is_not_counted() -> None:
     p = prints_of([auction_day(D[0], [], [("N", "6", 20.00004, None)]), auction_day(D[1], [], [("N", "6", 20.0001, None)])])
-    t = tables_for(ticker_days(p, bars([20.0, 20.0]), codes("N", 2)))
+    t = tables_for(days_of(p, bars([20.0, 20.0]), listed("nyse", 2)))
     assert count(t, "close_cross")["differ"] == 1
 
 
@@ -71,12 +78,12 @@ def test_only_the_listing_exchanges_prints_count_and_a_transfer_moves_it() -> No
         auction_day(D[0], [], [("Q", "6", 30.5, 900.0), ("N", "6", 30.0, 10.0)]),
         auction_day(D[1], [], [("Q", "6", 31.0, 10.0), ("N", "6", 31.5, 900.0)]),
     ])
-    held = pd.Series(["Q", "N"], dtype="object")
-    days = ticker_days(p, bars([30.5, 31.5]), held)
+    held = pd.Series(["nasdaq", "nyse"], dtype="object")
+    days = days_of(p, bars([30.5, 31.5]), held)
     assert list(days["close_cross"]) == [30.5, 31.5]
-    assert list(days["largest"]) == ["Q", "N"]
+    assert list(days["largest"]) == ["nasdaq", "nyse"]
     assert tables_for(days).listing_check.empty
-    unknown = ticker_days(p, bars([30.5, 31.5]), codes(None, 2))
+    unknown = days_of(p, bars([30.5, 31.5]), listed(None, 2))
     assert unknown["close_cross"].isna().all() and not unknown["listing_close"].any()
     assert tables_for(unknown).coverage["no_listing_days"].iloc[0] == 2
 
@@ -84,17 +91,34 @@ def test_only_the_listing_exchanges_prints_count_and_a_transfer_moves_it() -> No
 def test_the_listing_check_flags_a_ticker_whose_largest_close_is_elsewhere() -> None:
     p = prints_of([auction_day(d, [], [("Q", "6", 5.0, 10.0), ("P", "6", 5.0, 900.0)]) for d in D[:3]]
                   + [auction_day(D[3], [], [("Q", "6", 5.0, 50.0), ("P", "6", 5.0, 50.0)])])
-    days = ticker_days(p, bars([5.0] * 4), codes("Q", 4))
+    days = days_of(p, bars([5.0] * 4), listed("nasdaq", 4))
     assert list(days["largest_tie"]) == [False, False, False, True]
     check = tables_for(days).listing_check
-    assert check.to_dict("records") == [{"year": 2026, "ticker": "AAA", "days": 3, "mismatched": 3, "share": 1.0, "venue": "P"}]
+    assert check.to_dict("records") == [{"year": 2026, "ticker": "AAA", "days": 3, "mismatched": 3, "share": 1.0, "venue": "arca"}]
     assert len(auction_counts.flagged(check, 0.5)) == 1 and auction_counts.flagged(check.assign(share=0.4), 0.5).empty
+
+
+def test_an_exchange_printing_under_two_codes_is_one_exchange() -> None:
+    p = prints_of([
+        auction_day(D[0], [("T", "O", 4.0, 300.0)], [("T", "6", 5.0, 900.0), ("P", "6", 5.0, 100.0)]),
+        auction_day(D[1], [], [("T", "6", 5.0, 900.0), ("Q", "6", 5.0, 900.0), ("Q", "M", 5.0, None)]),
+        auction_day(D[2], [], [("T", "6", 5.0, 900.0), ("Q", "6", 5.2, 900.0)]),
+    ])
+    days = days_of(p, bars([5.0] * 3), listed("nasdaq", 3))
+    assert list(days["listing_close"]) == [True, True, True] and days["listing_open"].iloc[0]
+    assert list(days["largest"]) == ["nasdaq"] * 3 and not days["largest_tie"].any()
+    assert list(days["m_listing"]) == [False, True, False] and not days["m_other"].any()
+    assert list(days["several_close_cross"]) == [False, False, True]
+    assert tables_for(days).listing_check.empty
+    unconfigured = days_of(prints_of([auction_day(D[0], [], [("T", "6", 5.0, 10.0), ("K", "6", 5.0, 900.0)])]),
+                           bars([5.0]), listed("nasdaq", 1))
+    assert unconfigured["largest"].iloc[0] == "K"
 
 
 def test_stocks_and_etfs_are_counted_apart() -> None:
     p = prints_of([auction_day(D[0], [], [("P", "6", 7.0, 1.0)])])
-    stock = ticker_days(p, bars([7.0]), codes("P", 1)).assign(ticker="AAA", kind=STOCK)
-    etf = ticker_days(p, bars([7.5]), codes("P", 1)).assign(ticker="SPY", kind=ETF)
+    stock = days_of(p, bars([7.0]), listed("arca", 1)).assign(ticker="AAA", kind=STOCK)
+    etf = days_of(p, bars([7.5]), listed("arca", 1)).assign(ticker="SPY", kind=ETF)
     t = count_tables(pd.concat([stock, etf], ignore_index=True), TOL)
     assert count(t, "close_cross", STOCK)["differ"] == 0 and count(t, "close_cross", ETF)["differ"] == 1
     assert sorted(t.coverage["kind"]) == [ETF, STOCK]
@@ -102,11 +126,11 @@ def test_stocks_and_etfs_are_counted_apart() -> None:
 
 def test_the_report_holds_no_price() -> None:
     p = prints_of([auction_day(D[0], [("Q", "O", 37.913, 3.0)], [("Q", "6", 41.287, 9.0), ("Q", "M", 41.287, None)])])
-    days = ticker_days(p, bars([41.251], [37.877]), codes("Q", 1))
-    text = render(tables_for(days), {"Run": "synthetic"}, 0.5, {"nasdaq": "Q"})
+    days = days_of(p, bars([41.251], [37.877]), listed("nasdaq", 1))
+    text = render(tables_for(days), {"Run": "synthetic"}, 0.5, {"nasdaq": ("Q", "T")})
     for value in ("37.9", "41.2", "37.8", "3.0", "9.0"):
         assert value not in text
-    assert "## Listing check" in text and "Official close (`M`)" in text and "nasdaq `Q`" in text
+    assert "## Listing check" in text and "Official close (`M`)" in text and "nasdaq `Q` `T`" in text
 
 
 @pytest.fixture

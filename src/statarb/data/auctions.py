@@ -53,8 +53,8 @@ class ForwardDayError(ValueError):
 
 @dataclass(frozen=True)
 class Exchange:
-    code: str                  # Alpaca's exchange code, as `x` in a print
-    names: tuple[str, ...]     # one of these appears in Alpaca's name for the code
+    codes: tuple[str, ...]     # Alpaca's exchange codes for it, as `x` in a print
+    names: tuple[str, ...]     # one of these appears in Alpaca's name for each code
 
 
 @dataclass(frozen=True)
@@ -78,10 +78,12 @@ def parse_settings(cfg: Mapping[str, Any], first_session: dt.date | None) -> Set
         raise ForwardDayError(f"auctions: last date {last} is on or after the forward run's first session {first_session}")
     if d["start"] > last:
         raise ValueError(f"auctions: start {d['start']} is after the last date {last}")
-    exchanges = {name: Exchange(e["code"], tuple(e["names"])) for name, e in cfg["exchanges"].items()}
-    codes = [e.code for e in exchanges.values()]
+    exchanges = {name: Exchange(tuple(e["codes"]), tuple(e["names"])) for name, e in cfg["exchanges"].items()}
+    codes = [c for e in exchanges.values() for c in e.codes]
     if len(set(codes)) != len(codes):
         raise ValueError(f"auctions: two exchanges share a code: {sorted(codes)}")
+    if not all(e.codes for e in exchanges.values()):
+        raise ValueError("auctions: an exchange has no code")
     return Settings(
         start=d["start"], last=last, asof=d["asof"], pause_seconds=float(d["pause_seconds"]), retries=int(d["retries"]),
         snapshot=s.get("date", ""), digest=s.get("digest", ""), tolerance=float(cfg["compare"]["tolerance"]),
@@ -240,8 +242,14 @@ def read_meta(path: Path, name: str) -> dict[str, Any]:
 def check_exchanges(exchanges: Mapping[str, Exchange], table: Mapping[str, str]) -> None:
     """Refuse a configured code Alpaca's exchange table lacks, or names otherwise than the config expects."""
     for name, e in exchanges.items():
-        published = table.get(e.code)
-        if published is None:
-            raise ValueError(f"auctions: exchange code {e.code!r} ({name}) is not in Alpaca's exchange table")
-        if not any(n.lower() in str(published).lower() for n in e.names):
-            raise ValueError(f"auctions: Alpaca names code {e.code!r} {published!r}, not one of {list(e.names)} ({name})")
+        for code in e.codes:
+            published = table.get(code)
+            if published is None:
+                raise ValueError(f"auctions: exchange code {code!r} ({name}) is not in Alpaca's exchange table")
+            if not any(n.lower() in str(published).lower() for n in e.names):
+                raise ValueError(f"auctions: Alpaca names code {code!r} {published!r}, not one of {list(e.names)} ({name})")
+
+
+def venues(exchanges: Mapping[str, Exchange]) -> dict[str, str]:
+    """Each configured exchange code to the listing exchange it belongs to."""
+    return {code: name for name, e in exchanges.items() for code in e.codes}

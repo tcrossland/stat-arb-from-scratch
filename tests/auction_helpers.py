@@ -13,7 +13,7 @@ from statarb.data import auctions, cache
 
 EXCHANGE_TABLE = {
     "A": "NYSE American (AMEX)", "N": "New York Stock Exchange", "P": "NYSE Arca", "Q": "NASDAQ OMX",
-    "V": "IEX", "Z": "Cboe BZX",
+    "T": "NASDAQ Int", "V": "IEX", "Z": "Cboe BZ",
 }
 CONDITIONS = {"6": "Market Center Closing Trade", "M": "Market Center Official Close",
               "O": "Market Center Opening Trade", "Q": "Market Center Official Open"}

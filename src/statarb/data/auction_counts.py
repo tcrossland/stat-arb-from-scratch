@@ -8,8 +8,11 @@ into the report's tables, by year and by stocks and ETFs apart, and `render`
 writes them. The tables hold counts, shares and sizes of differences in basis
 points, never a price, so the report carries no data values.
 
-A print is the listing exchange's when its exchange code is the code of the
-exchange `config/listings.toml` lists the ticker on that day. No condition
+A print is the listing exchange's when its exchange code is one of the codes
+`config/auctions.toml` gives the exchange `config/listings.toml` lists the
+ticker on that day. An exchange may print under several codes (Nasdaq under
+`T` and `Q`), so prints are matched, and the largest closing print found, by
+exchange rather than by code. No condition
 code is assumed to identify the official price: the conditions table says how
 often the listing exchange prints `M` and `Q`, how often other exchanges print
 them too, and whether `M` agrees with the closing cross.
@@ -40,7 +43,7 @@ LABELS = {
     "official_open": "Official open (`Q`) against the bar's open",
 }
 STOCK, ETF = "stocks", "ETFs"
-KIND, YEAR, CODE = "kind", "year", "code"
+KIND, YEAR, EXCHANGE = "kind", "year", "exchange"
 BP = 1e4
 
 
@@ -51,23 +54,26 @@ def _first_by_day(prints: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return grouped.first(), grouped.nunique() > 1
 
 
-def ticker_days(prints: pd.DataFrame, bars: pd.DataFrame, codes: pd.Series) -> pd.DataFrame:
+def ticker_days(prints: pd.DataFrame, bars: pd.DataFrame, listed: pd.Series, venues: Mapping[str, str]) -> pd.DataFrame:
     """One row per bar of one ticker.
 
     `prints` are the ticker's auction prints (`statarb.data.auctions.PRINT_COLUMNS`), `bars` its bars with `date`,
-    `open` and `close`, and `codes` the listing exchange's code on each bar's date (aligned with `bars`, None where
-    the listing is not known). Columns: the date, the bar's open and close, the code; `any_auction`, `listing_open`,
-    `listing_close`; each of `PRICES` with `several_<name>`; `m_listing`, `m_other`, `q_listing`, `q_other`;
-    `largest` (the exchange code of the largest sized closing print, None when there is none or two exchanges tie)
-    and `largest_tie`.
+    `open` and `close`, `listed` the listing exchange on each bar's date (aligned with `bars`, None where the listing
+    is not known), and `venues` each configured exchange code's exchange (`statarb.data.auctions.venues`). Columns:
+    the date, the bar's open and close, the exchange; `any_auction`, `listing_open`, `listing_close`; each of
+    `PRICES` with `several_<name>`; `m_listing`, `m_other`, `q_listing`, `q_other`; `largest` (the exchange of the
+    largest sized closing print, or its code where no exchange is configured for it; None when there is none or two
+    exchanges tie) and `largest_tie`.
     """
-    days = bars[[DATE, "open", "close"]].reset_index(drop=True).assign(**{CODE: codes.reset_index(drop=True)})
+    days = bars[[DATE, "open", "close"]].reset_index(drop=True).assign(**{EXCHANGE: listed.reset_index(drop=True)})
     by_date = days.set_index(DATE)
     p = prints.assign(ts=pd.to_datetime(prints["t"], utc=True, format="ISO8601")) if len(prints) else prints.assign(ts=pd.Series(dtype="datetime64[ns, UTC]"))
     p = p.loc[p[DATE].isin(by_date.index)]
-    code = p[DATE].map(by_date[CODE])
-    listing = p.loc[p["x"].eq(code) & code.notna()]
-    other = p.loc[p["x"].ne(code) | code.isna()]
+    p = p.assign(venue=p["x"].map(dict(venues)).fillna(p["x"]))
+    held = p[DATE].map(by_date[EXCHANGE])
+    is_listing = p["venue"].eq(held) & held.notna()
+    listing = p.loc[is_listing]
+    other = p.loc[~is_listing]
 
     def flag(frame: pd.DataFrame) -> pd.Series:
         return days[DATE].isin(set(frame[DATE]))
@@ -89,9 +95,9 @@ def ticker_days(prints: pd.DataFrame, bars: pd.DataFrame, codes: pd.Series) -> p
         out[flag_name] = flag(frame.loc[(frame["session"] == session) & (frame["c"] == condition)])
     sized = p.loc[(p["session"] == "close") & (p["s"] > 0)]
     top = sized.loc[sized["s"] == sized.groupby(DATE)["s"].transform("max")]
-    venues = top.groupby(DATE)["x"].unique()
-    out["largest"] = out[DATE].map(venues.map(lambda v: v[0] if len(v) == 1 else None))
-    out["largest_tie"] = out[DATE].map(venues.map(lambda v: len(v) > 1)).eq(True)
+    on = top.groupby(DATE)["venue"].unique()
+    out["largest"] = out[DATE].map(on.map(lambda v: v[0] if len(v) == 1 else None))
+    out["largest_tie"] = out[DATE].map(on.map(lambda v: len(v) > 1)).eq(True)
     return out
 
 
@@ -117,7 +123,7 @@ def count_tables(days: pd.DataFrame, tolerance: float) -> Tables:
         "auction_days": g["any_auction"].sum(),
         "listing_close_days": g["listing_close"].sum(),
         "listing_open_days": g["listing_open"].sum(),
-        "no_listing_days": g[CODE].apply(lambda s: int(s.isna().sum())),
+        "no_listing_days": g[EXCHANGE].apply(lambda s: int(s.isna().sum())),
     }).reset_index()
 
     both = d[["official_close", "close_cross"]].notna().all(axis=1)
@@ -127,7 +133,7 @@ def count_tables(days: pd.DataFrame, tolerance: float) -> Tables:
     several = d[[f"several_{n}" for n in PRICES]].any(axis=1)
     c = d.assign(
         _m_listing=d["m_listing"] & lc, _m_other=d["m_other"] & lc, _q_listing=d["q_listing"] & lo, _q_other=d["q_other"] & lo,
-        _both=both, _m_vs_6=m_vs_6, _known=known, _largest_listing=known & d["largest"].eq(d[CODE]), _several=several,
+        _both=both, _m_vs_6=m_vs_6, _known=known, _largest_listing=known & d["largest"].eq(d[EXCHANGE]), _several=several,
     ).groupby(keys)
     conditions = pd.DataFrame({
         "listing_close_days": c["listing_close"].sum(),
@@ -160,8 +166,8 @@ def count_tables(days: pd.DataFrame, tolerance: float) -> Tables:
             })
     counts = pd.DataFrame(rows, columns=[YEAR, KIND, "price", "compared", "differ", "share", "median_bp", "p95_bp"])
 
-    checked = d.loc[known & d[CODE].notna()]
-    mismatch = checked.loc[checked["largest"] != checked[CODE]]
+    checked = d.loc[known & d[EXCHANGE].notna()]
+    mismatch = checked.loc[checked["largest"] != checked[EXCHANGE]]
     per = checked.groupby([YEAR, TICKER]).size().rename("days")
     bad = mismatch.groupby([YEAR, TICKER]).agg(mismatched=("largest", "size"), venue=("largest", lambda s: s.mode().iat[0]))
     listing_check = bad.join(per).reset_index()
@@ -191,13 +197,13 @@ def _table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join([*lines, *("| " + " | ".join(r) + " |" for r in rows)])
 
 
-def render(t: Tables, header: Mapping[str, str], flag_share: float, codes: Mapping[str, str]) -> str:
+def render(t: Tables, header: Mapping[str, str], flag_share: float, codes: Mapping[str, tuple[str, ...]]) -> str:
     """The report: the run's header, then coverage, the condition check, the counts and the listing check."""
     out = ["# Auction prices against the daily bar", ""]
     out += [("Generated by `uv run python -m statarb.data.auction_report`; see the plan in `docs/plans/auction-closes.md`. "
             "Statistics only: no price, size or return."), ""]
     out += [f"- {k}: {v}" for k, v in header.items()]
-    out += ["- Listing exchange codes: " + ", ".join(f"{name} `{code}`" for name, code in codes.items()), ""]
+    out += ["- Listing exchange codes: " + ", ".join(f"{name} " + " ".join(f"`{c}`" for c in cs) for name, cs in codes.items()), ""]
 
     out += ["## Coverage", "", "Symbol-days with a bar, with any auction print, and with a print from the listing exchange.", ""]
     out.append(_table(
