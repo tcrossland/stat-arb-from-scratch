@@ -37,6 +37,10 @@ One symbol per quantity across the project. A phase that introduces a symbol add
 
 **Dollar volume.** Close times shares traded on a day.
 
+**Liquidity screen.** In Chen and Zimmermann's alternative portfolio sets, a construction that keeps only stocks that pass a liquidity cut, such as size, price or exchange. The one decision record 0012 uses keeps stocks whose market value is above the NYSE's 20th size percentile: the screened construction.
+
+**Original papers' construction.** Chen and Zimmermann's portfolios formed as the original paper formed them, with its quantiles and weighting and no liquidity screen, so microcaps are in wherever the paper kept them. Record 0012 describes each series in this construction and the screened one.
+
 **Survivorship bias.** A list of today's index members leaves out the companies that fell out of the index or stopped trading, which flatters any history built from it.
 
 **Delisted suffix.** `-DELISTED`, which MarketParquet's archive appends to the symbol of a security that has since stopped trading, on every day of its history. It says what happened after each of those days, so it is part of a security's key and never an input (decision record 0008).

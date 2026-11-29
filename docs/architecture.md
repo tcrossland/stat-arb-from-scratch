@@ -27,6 +27,7 @@ flowchart TB
     RX --> AR["statarb.data.auction_report<br/>phase 8"]
     RA --> AR
     AR --> AC["reports/phase-08/<br/>auction_closes.md"]
+    Z["Chen and Zimmermann<br/>portfolio returns"] -->|--download| RZ["raw store<br/>osap/&lt;date&gt;/"]
     RW --> B["statarb.data.build"]
     RA --> B
     B --> P["data/derived/processed/<br/>phase 0 tables"]
@@ -123,6 +124,7 @@ Only `--download` touches the network. A rebuild reads the pinned snapshots and 
 | `statarb.data.listings` | 8 | Each ticker's listing exchange by date, walked back from its current exchange through its sourced transfers, from `config/listings.toml`. |
 | `statarb.data.auction_counts` | 8 | How often the listing exchange's auction open and close differ from the bar's: one row per ticker and bar day, the tables by year for stocks and ETFs apart, the condition-code and listing checks, and the report. Statistics only. |
 | `statarb.data.auction_report` | 8 | Runner: downloads an auction snapshot on request; otherwise the auction report from the pinned auction and bar snapshots. |
+| `statarb.data.osap` | 8 | Chen and Zimmermann's monthly long-short portfolio returns (decision record 0012), for comparison and description only: the settings held to what the record names, the download of its three files at the commit pinned for a release into a snapshot, the pinned snapshot and the long-short rows of the named signals. Runner: downloads a snapshot on request and checks the pinned one. |
 | `statarb.factors` | 1 | Factor models and residual returns. |
 | `statarb.factors.rolling` | 1 | Rolling least squares on a dates by stocks panel, each window ending the day before. |
 | `statarb.factors.model` | 1 | The `FactorModel` protocol and Model A, the ETF regression. |
@@ -230,6 +232,7 @@ Only `--download` touches the network. A rebuild reads the pinned snapshots and 
 | `statarb.data.marketparquet_quality` | 7 | `config/marketparquet.toml`, `[paths]` of `config/data.toml`, and the pinned MarketParquet snapshot in the raw store | `reports/phase-07/data_quality.md` |
 | `statarb.data.marketparquet_tables` | 7 | `config/marketparquet.toml`, `[universe]`, `[factors]` and `[paths]` of `config/data.toml`, the pinned MarketParquet snapshot in the raw store, and the existing `universe` table when it is there, for the report's comparison | `prices.parquet`, `returns.parquet` and `universe_listed.parquet` in `data/derived/marketparquet/`, `reports/phase-07/universe.md` |
 | `statarb.data.auction_report` | 8 | `config/auctions.toml`, `config/listings.toml`, `config/listing_starts.toml`, `[run] first_session` of `config/paper.toml`, `[source]`, `[factors]` and `[paths]` of `config/data.toml`, the pinned auction snapshot and the pinned Alpaca bar snapshot in the raw store; with `--download` the bar snapshot's ticker list and Alpaca, with the keys from the environment | `reports/phase-08/auction_closes.md`; with `--download` a new `alpaca-auctions` snapshot in the raw store and nothing else |
+| `statarb.data.osap` | 8 | `config/osap.toml`, `[paths] raw` of `config/data.toml`, and the pinned `osap` snapshot in the raw store; with `--download` also the release's files on Hugging Face | nothing but a line on standard output; with `--download` a new `osap` snapshot in the raw store and the lines that pin it |
 | `statarb.backtest.source_check` | 7 | the phase 0 and 1 tables, the pinned MarketParquet snapshot, `config/marketparquet.toml`, `config/backtest.toml`, `config/factors.toml`, `config/data.toml`, `config/paper.toml` for the last day read, and `reports/phase-02/experiments.jsonl` | `reports/phase-07/cross_check.md` |
 | `statarb.backtest.survivorship` | 7 | the phase 0 and 1 tables cut at the development end, `candidates`, the second source's `prices`, `returns` and `universe_listed` cut there as they are read, `config/marketparquet.toml`, `config/backtest.toml`, `config/factors.toml`, `config/data.toml`, `[period] development_end` of `config/models.toml`, phase 4's `residuals_pca` cut at the development end, and every phase's log for the trial count | `reports/phase-07/survivorship.md` and `survivorship.png`; one entry per path and cost level appended to `reports/phase-07/experiments.jsonl` unless `--no-log` |
 
@@ -252,6 +255,7 @@ Only `--download` touches the network. A rebuild reads the pinned snapshots and 
 | `auctions.toml` | `statarb.data.auctions`, `statarb.data.auction_report` | The auction download's first and last date, its `asof` date and pacing, the pinned auction snapshot's date and digest, the comparison tolerance, the listing check's flag share, and Alpaca's codes for each listing exchange. Outside the forward run's frozen record. |
 | `listings.toml` | `statarb.data.listings` | Each ticker's listing exchange when the file was read, from SEC EDGAR, and each transfer since 2016 with its first session on the new exchange and a primary source (decision record 0011). Outside the forward run's frozen record. |
 | `marketparquet.toml` | `statarb.data.marketparquet_build`, `statarb.data.marketparquet_quality`, `statarb.data.marketparquet_tables`, `statarb.backtest.source_check`, `statarb.backtest.survivorship` | The second price source: the daily datasets a download asks for, its first and last day and the exchange calendar that says which is the last session, the retries for a file of the wrong size, how many files are fetched at once, and the pinned snapshot's date and digest. The sample phase 7 reads: the first day whose bars are read and the day from which no file is opened. The quality report's split ratios and tolerance. The cross-check's tolerances. Where this source's tables go, the universe's name and the correlation above which its report counts two members as near-copies. The sessions without a bar after which the engine closes a held name. The survivorship measurement's universes and the amounts of its delisting sensitivity. Outside the forward run's frozen record. |
+| `osap.toml` | `statarb.data.osap` | Chen and Zimmermann's dataset, release and the commit it is pinned at, and the three files record 0012 names; the pinned snapshot's date and digest; the comparison's series and its two raw-return controls; the description's signals, constructions, recent years and the number of worst months. Outside the forward run's frozen record. |
 
 ## External libraries
 

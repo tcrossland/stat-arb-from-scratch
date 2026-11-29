@@ -1,0 +1,41 @@
+# Chen and Zimmermann's Open Source Asset Pricing portfolio returns, for comparison and description only
+# (decision record 0012, docs/plans/reversal-comparison.md). No build input, signal, rule, universe or
+# frozen record reads this file. Loaded by statarb.data.osap.parse_settings.
+
+[source]
+# The Hugging Face dataset and the release every file is downloaded from. Data CC BY 4.0. A release is a
+# branch, which can take new commits, so the files are downloaded at `revision`, the commit the release's
+# branch pointed to when it was pinned (the dataset's refs API, 2026-11-29).
+dataset = "OpenSourceAP/CrossSection"
+release = "Data-Release-2026.10"
+revision = "dd1054254c4501776432caa6d7ce5ecd9586f6a9"
+
+# The files, by the name they are kept under in the snapshot. Record 0012 names these and no others.
+[source.files]
+screened = "Portfolios/Full Sets Alt/PredictorAltPorts_LiqScreen_ME_gt_NYSE20pct.parquet"
+original = "Portfolios/Full Sets OP/PredictorPortsFull.parquet"
+signal_doc = "SignalDoc.csv"
+
+[snapshot]
+# The snapshot the report reads, by download date and digest (from its manifest). The report
+# refuses to run without them. Empty until the first download.
+date = ""
+digest = ""
+
+[comparison]
+# Record 0012 item 1: the one series the decile book is compared with.
+signal = "STreversal"
+construction = "screened"
+# Record 0012 item 2: the raw-return controls, run with the phase 2 sweep's functions under
+# config/backtest.toml's period, fills and costs. Gross only.
+controls = [
+    { signal = "raw", lookback_days = 1, holding_days = 1, fill = "open_t1" },
+    { signal = "raw", lookback_days = 21, holding_days = 21, fill = "close_t" },
+]
+
+[description]
+# Record 0012 items 4 and 5: the eight series and their statistics.
+signals = ["STreversal", "Mom12m", "ResidualMomentum", "IndMom"]
+constructions = ["screened", "original"]
+recent = [2016, 2025]    # first and last calendar year of the recent period; fixed by the record
+worst_months = 5         # fixed by the record
