@@ -57,7 +57,7 @@ Set it up once, by hand:
        IdentityAgent none
    ```
 
-   `IdentityAgent none` matters on a host whose ssh agent holds a GitHub key: ssh offers the agent's keys first, and GitHub would accept the owner's key, which can push anywhere. The alias must come before any `Host *` block. `ssh -T git@statarb-ledger` should greet the repository by name, not the owner.
+   `IdentityAgent none` matters on a host whose ssh agent holds a GitHub key: ssh offers the agent's keys first, and GitHub would accept the owner's key, which can push anywhere. The alias must come before any `Host *` block. Leave `IdentityFile` out of a `Host *` block: ssh adds that key after the alias's own, even with `IdentitiesOnly yes`, so if GitHub refused the deploy key, ssh would offer the owner's key next. Without it, ssh still tries its default keys, `~/.ssh/id_ed25519` among them, for any host that names none; `ssh -G statarb-ledger | grep identityfile` should list only the deploy key. `ssh -T git@statarb-ledger` should greet the repository by name, not the owner.
 
    ```bash
    ssh -T git@statarb-ledger
