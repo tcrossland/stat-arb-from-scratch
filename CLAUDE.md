@@ -91,4 +91,4 @@ The rules. What each phase may use when is in `docs/time-discipline.md`.
 
 ## Writing style
 
-British English. Plain prose in docs. No em-dashes.
+British English. Plain prose in docs. Em-dashes sparingly, with a space each side ( — ), as British usage spaces them. Reach for a comma, colon, full stop or parentheses first; a paragraph holds one dash, or one pair around an aside, at most.

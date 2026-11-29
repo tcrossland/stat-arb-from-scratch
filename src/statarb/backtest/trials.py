@@ -52,8 +52,9 @@ TRAILING = "trailing"
 # Log entry kinds (`config.kind`) of the phase 5 holdout read.
 HOLDOUT_KINDS = ("holdout walk-forward", "holdout path")
 
-# Kinds `trial_sharpes` skips: the holdout read and phase 6's diagnostic paths through the holdout.
-NOT_TRIALS = (*HOLDOUT_KINDS, "diagnostic path")
+# Kinds `trial_sharpes` skips: the holdout read, phase 6's diagnostic paths through the holdout, and phase 8's
+# controls compared with a published series (decision record 0012), whose log `logs` does not read in any case.
+NOT_TRIALS = (*HOLDOUT_KINDS, "diagnostic path", "published comparison")
 
 
 def path_id(config: dict[str, Any]) -> str:

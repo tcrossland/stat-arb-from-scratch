@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from helpers import MARKET_CAL
+from helpers import MARKET_CAL, em_dash_breaches
 from runner_helpers import market_long, market_settings
 from statarb.backtest import experiments
 from statarb.config import OVERLAY_ENV, repo_root
@@ -170,7 +170,7 @@ def test_the_report_leaves_out_the_calibration_and_points_at_the_reversal_report
     assert "`reports/phase-06/drift/`" in text and "Tickers the source failed" not in text
     assert f"Each of the {DAYS} ledger days was built from the snapshot the reversal ledger records" in text
     assert f"{DAYS} of {DAYS} days are identical" in text and "waiting" in text
-    assert "—" not in text
+    assert em_dash_breaches(text) == []
     first = (path.read_bytes(), (tmp_path / "total-return" / f"{name}.png").read_bytes())
     write_drift_report(d, tmp_path / "total-return")
     assert (path.read_bytes(), (tmp_path / "total-return" / f"{name}.png").read_bytes()) == first

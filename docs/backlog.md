@@ -13,6 +13,7 @@ Deferred work, variants and open questions: anything not being built now.
 ## Now
 
 - "A drift report for the momentum forward run": [the plan](plans/momentum-drift-report.md).
+- "An independent short-term reversal series": [the plan](plans/reversal-comparison.md).
 
 ## Next
 
@@ -97,8 +98,13 @@ Deferred work, variants and open questions: anything not being built now.
   - **Cross-sectional and industry momentum** (Jegadeesh and Titman, 1993; Moskowitz and Grinblatt, 1999): twelve-month return skipping the last month, rebalanced monthly. Its turnover is a fraction of reversal's, so it tests the cost lesson from the other side. Cross-sectional momentum is taken up by phase 8; industry momentum is not.
   - **Low volatility and betting against beta** (Frazzini and Pedersen, 2014): long low-beta, short high-beta, scaled to be beta-neutral, monthly.
   - **Time-series momentum** (Moskowitz, Ooi and Pedersen, 2012) on the sector ETFs and SPY already in the data.
+  - **Idiosyncratic volatility** (Ang, Hodrick, Xing and Zhang, 2006): rank on last month's volatility of the factor residual, short the most volatile, monthly. It uses the residuals and fits the `Signal` protocol and the decile rule unchanged.
+  - **Lottery-like stocks** (Bali, Cakici and Whitelaw, 2011): rank on last month's largest one-day return, monthly. Close to idiosyncratic volatility, so report how much of each survives controlling for the other, not two separate results.
+  - **52-week-high momentum** (George and Hwang, 2004): price relative to its 52-week high, beside phase 8's total-return and residual momentum on the same sessions.
+  - **Seasonality across stocks** (Heston and Sadka, 2008): a stock's average return in the same calendar month in earlier years, monthly. A long lookback leaves little test period from 2016, so it waits for the years before 2016 that phase 8 reads.
+  - **A study, not a strategy: the index-inclusion effect over time.** Greenwood and Sammon report that the return to joining the S&P 500 has mostly disappeared (paper not yet read). The dated constituent changes may reproduce the decline. Inclusion is announced days before it takes effect, so first check whether the constituent source gives announcement dates or only effective dates.
   - **A regime filter for reversal:** switch the baseline off in states where it has failed, building on the phase 6 slope evidence.
-  - Before choosing, read Chen and Zimmermann's Open Source Asset Pricing replications as the list of what has been tried (licence not yet read).
+  - Before choosing, read Chen and Zimmermann's Open Source Asset Pricing replications as the list of what has been tried. Lead-lag, cross-sectional and industry momentum, betting against beta, idiosyncratic volatility, lottery-like stocks, 52-week-high momentum and seasonality are among them; overnight and intraday reversal, pairs trading, time-series momentum and the index-inclusion study are not. Expect each published effect to be weaker now than in its paper (McLean and Pontiff, 2016). Their code is GPL-2.0 (the repository's LICENSE, read 2026-11-29), so it is reimplemented from the papers and never copied. Their data are CC BY 4.0 (the Hugging Face dataset card, read 2026-11-29), so a comparison with their portfolio returns needs only a citation.
   - **A second strategy is built in this repository, as phase 7 and on, not in one of its own.**
     - The trial count reads the experiment logs under one reports directory (`repository_trials` in `statarb.backtest.trials`), so every configuration of every strategy counts against the bar with no further work. A second repository would need its logs joined to these by hand.
     - "Combining strategies" builds one book through one optimiser, which needs both forecasts on the same tables and the same engine.
@@ -170,12 +176,6 @@ Deferred work, variants and open questions: anything not being built now.
 - **Trigger:** the cross-phase summary lands, since it is the first report that needs navigation across phases.
 - **Why:** GitHub renders the current markdown well. A site pays off once reports from several phases need cross-phase comparison and navigation.
 - **Action:** write a decision record that evaluates Zensical, its licence read from its own metadata first. It is pre-1.0, so pin it, and build with `zensical build --strict` so a broken link fails CI. It should render committed reports without executing code in CI, since `data/` is git-ignored. Until then, keep `reports/` as GitHub-friendly markdown with relative links.
-
-### An independent short-term reversal series
-
-- **Trigger:** a published series with terms that allow automated use is found, as the [README](../README.md#reuse-it) asks readers, or the forward run's review, whichever comes first. Moved from the phase 6 review, since no phase needs it and it is the check a reader would ask for.
-- **Why:** every check on the engine so far runs on this project's own data and code. A published short-term reversal factor, built by others from other data over the same years, would show whether the decile book's P&L moves with it by year, a check on the engine and the data together that no internal test gives.
-- **Action:** find a published daily or monthly short-term reversal series, read its terms of use, and write a decision record before downloading it, since it is a new data source. Compare its returns by year with the raw-reversal decile book's gross P&L; do not use it in any signal.
 
 ### exchange-calendars under pandas 4
 

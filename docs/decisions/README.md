@@ -15,3 +15,4 @@ Short records of decisions that change scope, data source or methodology: contex
 | [0009](0009-rules-for-marketparquets-data.md) | Rules for MarketParquet's data | accepted | 2026-11-21 |
 | [0010](0010-momentum-forward-run.md) | A momentum forward run beside the reversal run | accepted, its item 6 amended 2026-11-26 and item 8 2026-11-28 | 2026-11-25 |
 | [0011](0011-listing-exchanges-and-auction-prices.md) | Listing exchanges from SEC EDGAR, and Alpaca's auction prices for measurement | accepted, amended 2026-11-28 on Nasdaq's exchange codes | 2026-11-27 |
+| [0012](0012-chen-zimmermann-portfolio-returns.md) | Chen and Zimmermann's portfolio returns, for comparison and description | accepted | 2026-11-29 |

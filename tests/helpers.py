@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from pathlib import Path
 
 import numpy as np
@@ -157,6 +158,20 @@ def fake_alpaca(truths: dict[str, pd.DataFrame], extra: list[tuple[str, dict]] |
 
     get.calls = calls  # type: ignore[attr-defined]
     return get
+
+
+# Writing rules: em-dashes in docs and generated reports --------------------------
+
+EM_DASH = "\u2014"
+UNSPACED_EM_DASH = re.compile(rf"\S{EM_DASH}|{EM_DASH}\S")
+
+
+def em_dash_breaches(text: str) -> list[str]:
+    """Paragraphs, list items or table rows that break CLAUDE.md's rule on em-dashes: more than two dashes (one dash,
+    or one pair around an aside, is allowed), or a dash without a space each side."""
+    blocks = [b for b in re.split(r"\n\s*\n", text) if b.strip()]
+    pieces = [line for b in blocks for line in (b.splitlines() if b.lstrip().startswith(("|", "- ")) else [b])]
+    return [p for p in pieces if p.count(EM_DASH) > 2 or UNSPACED_EM_DASH.search(p)]
 
 
 # Phase 1: a synthetic panel for the factor model.
