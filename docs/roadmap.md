@@ -42,10 +42,12 @@ Grouped by the phase they inform. Magnitudes quoted here come from abstracts; ch
 
 - Avellaneda, M. and Lee, J.-H. (2010). Statistical arbitrage in the U.S. equities market. *Quantitative Finance* 10(7), 761 to 782. [Draft PDF](https://math.nyu.edu/~avellane/AvellanedaLeeStatArb071008.pdf). The closest published version of this project: residuals against sector ETFs or PCA factors, traded with an Ornstein-Uhlenbeck s-score. Sample ends in 2007. The published Sharpe ratios differ from the 2008 draft, so cite the published version. This is the external benchmark for phases 1 and 2.
 - Khandani, A. and Lo, A. (2007). What happened to the quants in August 2007? Uses a simple contrarian strategy as a proxy for equity stat arb and documents its crash. Useful context for any phase review that covers a drawdown.
+- Chen, A. Y. and Zimmermann, T. (2022). Open source cross-sectional asset pricing. *Critical Finance Review* 11(2), 207 to 264. [Data](https://huggingface.co/datasets/OpenSourceAP/CrossSection). Replications of the published cross-sectional predictors from one code base, with monthly portfolio returns (CC BY 4.0) and code (GPL-2.0). The source [decision record 0012](decisions/0012-chen-zimmermann-portfolio-returns.md) accepts for comparison and description.
 
 ### Phases 1 and 2: residuals and reversal
 
 - Lehmann, B. (1990). Fads, martingales, and market efficiency. *Quarterly Journal of Economics* 105(1). Original weekly reversal evidence.
+- Jegadeesh, N. (1990). Evidence of predictable behavior of security returns. *Journal of Finance* 45(3). Original monthly reversal evidence, the signal Chen and Zimmermann replicate as `STreversal`.
 - Lo, A. and MacKinlay, A. C. (1990). When are contrarian profits due to stock market overreaction? *Review of Financial Studies* 3(2). The contrarian portfolio construction that later papers reuse.
 - Blitz, D., Huij, J., Lansdorp, S. and Verbeek, M. (2013). Short-term residual reversal. *Journal of Financial Markets* 16(3), 477 to 504. [IDEAS](https://ideas.repec.org/a/eee/finmar/v16y2013i3p477-504.html). Residual reversal earns roughly twice the risk-adjusted return of plain reversal and survives costs in large caps after 1990. The academic version of the phase 2 baseline.
 - Collin-Dufresne, P. and Daniel, K. (preliminary). [Working paper](https://business.columbia.edu/sites/default/files-efs/pubfiles/11568/str1.pdf). Estimates a reversal half-life of about 2.5 days. Marked "do not quote", so treat as background for choosing *n* = 1 to 5.
