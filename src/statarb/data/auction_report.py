@@ -1,4 +1,4 @@
-"""Auction prices against the daily bar: download, then report (docs/plans/auction-closes.md).
+"""Auction prices against the daily bar: download, then report (docs/plans/archive/auction-closes.md).
 
     uv run python -m statarb.data.auction_report --download   # a new auction snapshot, then stop
     uv run python -m statarb.data.auction_report              # reports/phase-08/auction_closes.md

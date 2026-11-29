@@ -1,4 +1,4 @@
-"""Alpaca's historical auctions, for measuring the listing exchange's auction prices (docs/plans/auction-closes.md).
+"""Alpaca's historical auctions, for measuring the listing exchange's auction prices (docs/plans/archive/auction-closes.md).
 
 `GET /v2/stocks/auctions` returns, for each symbol and day, the opening (`o`)
 and closing (`c`) auction prints of every market centre: price `p`, size `s`

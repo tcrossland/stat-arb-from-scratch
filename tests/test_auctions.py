@@ -1,4 +1,4 @@
-"""The auctions download (docs/plans/auction-closes.md), on synthetic responses."""
+"""The auctions download (docs/plans/archive/auction-closes.md), on synthetic responses."""
 
 from __future__ import annotations
 

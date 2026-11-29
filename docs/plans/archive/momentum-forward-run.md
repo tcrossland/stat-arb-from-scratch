@@ -4,7 +4,7 @@ Status: done, 2026-11-26. Stages 1 to 3 merged (pull requests 31 to 33). Stage 4
 
 ## Purpose
 
-A second forward run, cross-sectional momentum, beside the reversal run of [decision record 0007](../decisions/0007-forward-run.md), on the same sessions and the same data: first session 2026-11-16, last 2027-01-13. It tests whether the momentum pipeline, run one session at a time, matches its backtest, and gives the two strategies' daily returns on identical sessions, the input the backlog's "Combining strategies" needs. It says little about momentum's return: about two holding cycles fit in 40 sessions. [Decision record 0010](../decisions/0010-momentum-forward-run.md) fixes it.
+A second forward run, cross-sectional momentum, beside the reversal run of [decision record 0007](../../decisions/0007-forward-run.md), on the same sessions and the same data: first session 2026-11-16, last 2027-01-13. It tests whether the momentum pipeline, run one session at a time, matches its backtest, and gives the two strategies' daily returns on identical sessions, the input the backlog's "Combining strategies" needs. It says little about momentum's return: about two holding cycles fit in 40 sessions. [Decision record 0010](../../decisions/0010-momentum-forward-run.md) fixes it.
 
 ## Constraints
 

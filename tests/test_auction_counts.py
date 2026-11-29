@@ -1,4 +1,4 @@
-"""The auction counts and their report (docs/plans/auction-closes.md), on synthetic prints and bars."""
+"""The auction counts and their report (docs/plans/archive/auction-closes.md), on synthetic prints and bars."""
 
 from __future__ import annotations
 

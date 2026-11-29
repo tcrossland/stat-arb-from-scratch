@@ -1,4 +1,4 @@
-"""Ledger explorer: the forward runs' ledgers, locally. See docs/plans/ledger-explorer.md.
+"""Ledger explorer: the forward runs' ledgers, locally. See docs/plans/archive/ledger-explorer.md.
 
     uv run --group explore marimo run notebooks/ledger.py -- --root <checkout> --ledger <name>
 

@@ -5,7 +5,7 @@
 
 ## Context
 
-The build takes the consolidated daily bar's open and close. A market-on-open order fills at the listing exchange's opening auction and a market-on-close order at its closing auction, and the backlog item "Closes from the listing exchange's closing auctions" asks how often those prices differ from the bar's in this data, before anything is changed. The [plan](../plans/auction-closes.md) measures it. It needs two inputs the project has not used:
+The build takes the consolidated daily bar's open and close. A market-on-open order fills at the listing exchange's opening auction and a market-on-close order at its closing auction, and the backlog item "Closes from the listing exchange's closing auctions" asks how often those prices differ from the bar's in this data, before anything is changed. The [plan](../plans/archive/auction-closes.md) measures it. It needs two inputs the project has not used:
 
 - **Auction prices.** Alpaca's `GET /v2/stocks/auctions` returns each day's opening and closing auction prints of every market centre, with price, size, time, exchange code and condition code. It is the source [decision record 0003](0003-data-sources-alpaca-and-wikipedia.md) chose, on the same host and under the same terms. Alpaca's reference shows one stock's close printed by two exchanges, each with the official-close condition `M`, so a print is the listing exchange's only by its exchange code.
 - **The listing exchange of each ticker on each day.** Two free sources were read for it, each on its own page on 2026-11-27:

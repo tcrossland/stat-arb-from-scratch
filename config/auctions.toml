@@ -1,5 +1,5 @@
 # Alpaca's auction prints, for measuring how often the listing exchange's auction open and close
-# differ from the bar's (docs/plans/auction-closes.md). Measurement only: no build or frozen record
+# differ from the bar's (docs/plans/archive/auction-closes.md). Measurement only: no build or frozen record
 # reads this file. Loaded by statarb.data.auctions.parse_settings.
 
 [download]

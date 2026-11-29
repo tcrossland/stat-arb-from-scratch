@@ -1,6 +1,6 @@
 # Closes from the listing exchange's auctions
 
-Status: done, 2026-11-28. The [report](../../reports/phase-08/auction_closes.md) holds the measurement. The measurement half of the backlog item "Closes from the listing exchange's closing auctions". Adopting auction prices waits for the forward run's review.
+Status: done, 2026-11-28. The [report](../../../reports/phase-08/auction_closes.md) holds the measurement. The measurement half of the backlog item "Closes from the listing exchange's closing auctions". Adopting auction prices waits for the forward run's review.
 
 ## Purpose
 
@@ -10,7 +10,7 @@ The build takes the consolidated daily bar's open and close. A market-on-close o
 
 - **The build does not change.** No file `FILES` in `statarb.paper.frozen` hashes changes, nor `config/momentum_forward.toml`. The new settings go in new files, `config/auctions.toml` and `config/listings.toml`, which no frozen record hashes. No table under `data/derived/processed/` is written.
 - **No forward day.** The last date requested is 2026-11-13, the last session before the forward run's first (record 0007 item 4, as record 0010 item 8 amends it). The adapter refuses a last date on or after `first_session` in `config/paper.toml`, and drops and counts any record dated after its last date, should the endpoint return one.
-- **Alpaca's terms.** The auctions endpoint is on the market data host Alpaca's bars already come from, under the terms of [decision record 0003](../decisions/0003-data-sources-alpaca-and-wikipedia.md). The raw snapshot stays out of the repository. The report holds statistics only: counts, shares, and sizes of differences in basis points, never a price, size or per-ticker value.
+- **Alpaca's terms.** The auctions endpoint is on the market data host Alpaca's bars already come from, under the terms of [decision record 0003](../../decisions/0003-data-sources-alpaca-and-wikipedia.md). The raw snapshot stays out of the repository. The report holds statistics only: counts, shares, and sizes of differences in basis points, never a price, size or per-ticker value.
 - **The scheduled jobs share the key.** They download at 13:15 and 13:45 CET under the same limit of 200 requests a minute. The download paces itself as the bar download does, and is run outside about 13:00 to 14:30 CET.
 - **Real data is read once, by the owner.** Every runner here is built and tested on synthetic responses and fixtures. The first download and the first report run on real data are the owner's, from a clean tree.
 

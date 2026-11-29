@@ -1,4 +1,4 @@
-# The listing exchange of each ticker, for the auction measurement (docs/plans/auction-closes.md,
+# The listing exchange of each ticker, for the auction measurement (docs/plans/archive/auction-closes.md,
 # decision record 0011). Loaded by statarb.data.listings. Measurement only: no build or frozen record
 # reads this file.
 #

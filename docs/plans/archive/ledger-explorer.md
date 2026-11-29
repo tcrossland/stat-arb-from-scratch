@@ -1,6 +1,6 @@
 # Ledger explorer
 
-Status: done, 2026-11-18; the momentum forward run's ledgers added 2026-11-26. How to run it: [exploring the ledger](../daily-job.md#exploring-the-ledger). It started as a backlog item, removed when it was built.
+Status: done, 2026-11-18; the momentum forward run's ledgers added 2026-11-26. How to run it: [exploring the ledger](../../daily-job.md#exploring-the-ledger). It started as a backlog item, removed when it was built.
 
 ## Purpose
 

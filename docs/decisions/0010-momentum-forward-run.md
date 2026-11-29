@@ -48,7 +48,7 @@ Three facts constrain it:
 
 ## Amendment, 2026-11-26: which snapshot the job reads
 
-Item 6 has the job read the snapshot named for the run day, and item 4 has a late session read the snapshot the reversal ledger records for it. The job, as built before its first run, follows item 4 for every session: each due session is read from the snapshot the reversal ledger records for it, and a session that ledger has not recorded is not processed. For a session processed on time the two snapshots are the same one. Item 6 is otherwise unchanged: the job never downloads, and it runs after the reversal job. The [plan](../plans/momentum-forward-run.md), step 3, gives the reason: under item 6's wording, a session missed on its run day could later be read from bars the reversal run did not see.
+Item 6 has the job read the snapshot named for the run day, and item 4 has a late session read the snapshot the reversal ledger records for it. The job, as built before its first run, follows item 4 for every session: each due session is read from the snapshot the reversal ledger records for it, and a session that ledger has not recorded is not processed. For a session processed on time the two snapshots are the same one. Item 6 is otherwise unchanged: the job never downloads, and it runs after the reversal job. The [plan](../plans/archive/momentum-forward-run.md), step 3, gives the reason: under item 6's wording, a session missed on its run day could later be read from bars the reversal run did not see.
 
 ## Amendment, 2026-11-28: the momentum run's drift report
 

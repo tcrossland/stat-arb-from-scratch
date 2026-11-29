@@ -1,4 +1,4 @@
-"""Listing exchanges by date (docs/plans/auction-closes.md): the intervals and the refusals."""
+"""Listing exchanges by date (docs/plans/archive/auction-closes.md): the intervals and the refusals."""
 
 from __future__ import annotations
 
