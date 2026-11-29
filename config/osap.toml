@@ -1,5 +1,5 @@
 # Chen and Zimmermann's Open Source Asset Pricing portfolio returns, for comparison and description only
-# (decision record 0012, docs/plans/reversal-comparison.md). No build input, signal, rule, universe or
+# (decision record 0012, docs/plans/archive/reversal-comparison.md). No build input, signal, rule, universe or
 # frozen record reads this file. Loaded by statarb.data.osap.parse_settings.
 
 [source]
