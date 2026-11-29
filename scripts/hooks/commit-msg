@@ -1,0 +1,11 @@
+#!/bin/sh
+# Checks a commit message against the rules in CLAUDE.md, "Commits", before git
+# records it, with the same script CI runs on each pull request. Install it with
+#   cp scripts/hooks/commit-msg "$(git rev-parse --git-common-dir)/hooks/commit-msg"
+# It runs the checker of the checkout being committed in, so one copy serves
+# every worktree, and it passes any commit on a branch whose checker predates
+# the hook. Skip it with `git commit --no-verify`.
+
+checker="$(git rev-parse --show-toplevel)/scripts/check_commits.py"
+grep -q -- '--message' "$checker" 2>/dev/null || exit 0
+exec python3 "$checker" --message "$1"

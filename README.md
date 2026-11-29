@@ -78,6 +78,12 @@ uv run ruff check
 uv run pytest
 ```
 
+CI checks each pull request's commit messages against the rules in [CLAUDE.md](CLAUDE.md#commits). To have git run the same check on each commit, install the hook once from the repository's root:
+
+```bash
+cp scripts/hooks/commit-msg "$(git rev-parse --git-common-dir)/hooks/commit-msg"
+```
+
 [Reproducing the results](docs/reproduce.md) rebuilds every published result: downloading and pinning a data snapshot, which needs a free, paper-only Alpaca account and, from phase 7 on, MarketParquet's paid archive, then each phase's runner in order, with what each reads and writes.
 
 [The daily job](docs/daily-job.md) sets up the forward paper trades, reversal's and momentum's, on a machine of your own. Once it has written a ledger, the ledger explorer shows it across days: the book by sector and side, the trades at each open, P&L net of costs, attribution, holding spells and the run's health. It is a local [marimo](https://marimo.io) app, with the same views in SQL for the [DuckDB](https://duckdb.org) command line; [exploring the ledger](docs/daily-job.md#exploring-the-ledger) has the commands. It runs only on your machine and nothing it shows is published here, because the data's terms forbid redistributing it ([decision record 0003](docs/decisions/0003-data-sources-alpaca-and-wikipedia.md)).

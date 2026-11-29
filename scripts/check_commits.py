@@ -3,6 +3,9 @@
 Usage: python scripts/check_commits.py <revision range>, for example
 `main..HEAD`. CI runs it on every pull request over the commits the pull
 request adds. Standard library only, so it needs no dependency.
+
+With `--message FILE` it checks one message file instead, as git's
+commit-msg hook passes it; `scripts/hooks/commit-msg` calls it that way.
 """
 
 from __future__ import annotations
@@ -54,6 +57,38 @@ def reported(sha: str, message: str) -> list[str]:
     return [p for p in problems(message) if not any(a in p for a in allowed)]
 
 
+SCISSORS = "------------------------ >8 ------------------------"
+# Subjects `git rebase --autosquash` folds away. CI still refuses one left in a pull request.
+SQUASHED = ("fixup! ", "squash! ", "amend! ")
+
+
+def cleaned(text: str, comment: str = "#") -> str:
+    """A message file as git stores it: cut at the scissors line, comment lines dropped."""
+    lines = []
+    for line in text.split("\n"):
+        if line.startswith(comment) and SCISSORS in line:
+            break
+        if not line.startswith(comment):
+            lines.append(line)
+    return "\n".join(lines).strip("\n") + "\n"
+
+
+def message_problems(text: str, comment: str = "#") -> list[str]:
+    """`problems` for a message file before git commits it, less the autosquash subjects."""
+    message = cleaned(text, comment)
+    if message.startswith(SQUASHED):
+        return []
+    return problems(message)
+
+
+def comment_char() -> str:
+    """git's comment character, `#` unless `core.commentChar` names another."""
+    out = subprocess.run(
+        ["git", "config", "--get", "core.commentChar"], check=False, capture_output=True, text=True,
+    ).stdout.strip()
+    return out if out and out != "auto" else "#"
+
+
 def messages(revisions: str) -> list[tuple[str, str]]:
     """(full hash, message) for each commit in a revision range, oldest first."""
     out = subprocess.run(
@@ -65,6 +100,14 @@ def messages(revisions: str) -> list[tuple[str, str]]:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "--message":
+        with open(argv[2], encoding="utf-8") as f:
+            found = message_problems(f.read(), comment_char())
+        for problem in found:
+            print(f"commit message: {problem}", file=sys.stderr)
+        if found:
+            print(f"The message is in {argv[2]}. To commit anyway: git commit --no-verify", file=sys.stderr)
+        return 1 if found else 0
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
