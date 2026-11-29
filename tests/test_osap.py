@@ -90,7 +90,7 @@ def test_download_keeps_the_files_as_served_with_their_sources_in_the_manifest(t
 def test_an_unpinned_snapshot_is_refused(tmp_path) -> None:
     _snapshot(tmp_path)
     with pytest.raises(cache.SnapshotDigestError):
-        osap.pinned_snapshot(tmp_path, settings_from_config())
+        osap.pinned_snapshot(tmp_path, settings_from_config(date="", digest=""))
 
 
 def test_a_snapshot_whose_digest_differs_from_the_pin_is_refused(tmp_path) -> None:

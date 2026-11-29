@@ -1,5 +1,5 @@
 # Chen and Zimmermann's Open Source Asset Pricing portfolio returns, for comparison and description only
-# (decision record 0012, docs/plans/reversal-comparison.md). No build input, signal, rule, universe or
+# (decision record 0012, docs/plans/archive/reversal-comparison.md). No build input, signal, rule, universe or
 # frozen record reads this file. Loaded by statarb.data.osap.parse_settings.
 
 [source]
@@ -19,8 +19,8 @@ signal_doc = "SignalDoc.csv"
 [snapshot]
 # The snapshot the report reads, by download date and digest (from its manifest). The report
 # refuses to run without them. Empty until the first download.
-date = ""
-digest = ""
+date = "2026-11-29"
+digest = "48654c35a538bc5ffce5554fafdc36e694d4e002bdfef3d0f37f4c98320436be"
 
 [comparison]
 # Record 0012 item 1: the one series the decile book is compared with.
