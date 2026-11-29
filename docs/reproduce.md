@@ -167,6 +167,20 @@ From step 3, every runner behaves the same way in four respects:
 
     It builds the tables from the pinned snapshot into `data/paper-momentum/reference/`, runs each path of [decision record 0010](decisions/0010-momentum-forward-run.md) over development, cut at the day before the forward run's first session, and requires the metrics of its entry in `reports/phase-08/experiments.jsonl` exactly. The entries were logged once by `statarb.paper.momentum backtest`, which refuses a path already logged, so this check is how to rebuild them. On a snapshot you downloaded it reports the metrics that differ. [Running the daily job](daily-job.md) sets up the run itself.
 
+14. *(phase 8)* Compare with Chen and Zimmermann's published reversal series and describe eight of their series ([decision record 0012](decisions/0012-chen-zimmermann-portfolio-returns.md)). Their data are public under CC BY 4.0 and need no key. Download a snapshot of the release `config/osap.toml` names, at the commit it pins, and pin the snapshot:
+
+    ```bash
+    uv run python -m statarb.data.osap --download
+    ```
+
+    It prints the `[snapshot]` lines to put in `config/osap.toml`. Then, with the tables of steps 1 and 2:
+
+    ```bash
+    uv run python -m statarb.backtest.reversal_comparison
+    ```
+
+    It runs the two raw-return controls with the phase 2 sweep's functions, compares their monthly gross returns with the screened `STreversal` series, describes the eight series by decade and period, and writes the report and its chart to `reports/phase-08/reversal_comparison/`, named for the release. It logs the two controls to `reports/phase-08/reversal_comparison.jsonl`, which no trial count reads, and refuses to log from a tree with uncommitted changes. `--no-log` runs without logging. The download is pinned to a commit of the release, so its files are the same for every reader and only the comparison's numbers differ on your own price snapshot.
+
 ## Checking your results
 
 Every backtest result from phase 2 is logged with its configuration and `config_id` in `reports/phase-NN/experiments.jsonl`, and each phase review links to the report that holds its numbers. What you can expect to match depends on your snapshot:
