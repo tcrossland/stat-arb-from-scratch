@@ -18,7 +18,12 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --group explore
       - run: uv run ruff check
-      - run: uv run pytest
+      # The runner's CPU, since run times on the same code vary by about two times between runners.
+      - run: lscpu
+      # Serially. The runner has two cores, so `-n auto` starts two workers, which contend with LightGBM's
+      # four threads; the one parallel run tried was slower than any serial one. The slowest tests are
+      # listed so a slow run shows where its time went.
+      - run: uv run pytest -n0 --durations=25
 
   commit-messages:
     if: github.event_name == 'pull_request'
