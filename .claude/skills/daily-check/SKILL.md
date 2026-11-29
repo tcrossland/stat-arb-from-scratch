@@ -69,10 +69,10 @@ Run the ledger views of `notebooks/ledger.sql` from this checkout. The guide tab
 STATARB_LEDGER_ROOT="$CLONE" duckdb -no-agent -markdown -init notebooks/ledger.sql -c "FROM pnl ORDER BY date DESC LIMIT 3"
 ```
 
-For a momentum path, the views need its ledger and the momentum run's tables side by side, so point them at a folder in the scratchpad that links to both:
+For a momentum path, `STATARB_LEDGER` names the path as `config/momentum_forward.toml` lists it, `total-return` or `residual`:
 
 ```bash
-M=<scratchpad>/momentum-<path> && mkdir -p "$M" && ln -sfn "$CLONE/data/paper-momentum/<path>/ledger" "$M/ledger" && ln -sfn "$CLONE/data/paper-momentum/processed" "$M/processed" && duckdb -no-agent -markdown -cmd "SET VARIABLE paper = '$M'" -cmd ".read notebooks/ledger.sql" -c "FROM pnl ORDER BY date DESC LIMIT 3"
+STATARB_LEDGER_ROOT="$CLONE" STATARB_LEDGER=<path> duckdb -no-agent -markdown -init notebooks/ledger.sql -c "FROM pnl ORDER BY date DESC LIMIT 3"
 ```
 
 For the latest ledger day, report the net P&L and its costs and borrow from `pnl`, the long and short totals from `earned` grouped by `side`, the largest names and sectors from `earned`, and the book after the open from `exposure`. `health` shows each day's optimiser status, missing returns and commit. A ledger day earns from the previous ledger day's open to its own open, on the book filled at that previous open, which was decided on the `expected_move` recorded at the close of the ledger day before it.
