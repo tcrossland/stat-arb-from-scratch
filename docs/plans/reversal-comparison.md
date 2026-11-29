@@ -1,6 +1,6 @@
 # Chen and Zimmermann's portfolio returns: comparison and description
 
-Status: steps 1 to 5 built, 2026-11-29; step 6, the first run on real data, to do. Taken up from the backlog item "An independent short-term reversal series", whose trigger — the acceptance of [decision record 0012](../decisions/0012-chen-zimmermann-portfolio-returns.md) — lands with this plan's base.
+Status: done, 2026-11-29. Steps 1 to 5 built; step 6, the first run on real data, logged from `8ef2f85` on a clean tree. Taken up from the backlog item "An independent short-term reversal series", whose trigger — the acceptance of [decision record 0012](../decisions/0012-chen-zimmermann-portfolio-returns.md) — lands with this plan's base.
 
 ## Purpose
 

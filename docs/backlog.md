@@ -13,7 +13,6 @@ Deferred work, variants and open questions: anything not being built now.
 ## Now
 
 - "A drift report for the momentum forward run": [the plan](plans/momentum-drift-report.md).
-- "An independent short-term reversal series": [the plan](plans/reversal-comparison.md).
 
 ## Next
 
