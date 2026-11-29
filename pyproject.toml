@@ -25,6 +25,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest",
+    "pytest-xdist>=3.8.0",
     "ruff==0.17.5",
 ]
 explore = [
@@ -48,6 +49,10 @@ pythonpath = ["tests", "scripts"]
 strict = true
 # Tests that take seconds each; `-m "not slow"` skips them before a commit (CLAUDE.md, "Testing").
 markers = ["slow: runs with the full suite, before a push and in CI, not before every commit"]
+# Run on every core with pytest-xdist. `loadfile` keeps a module's tests on one worker, so a
+# module-scoped fixture (the walk-forward models, for one) is built once, not once per worker.
+# `-n0` runs serially, as `--pdb` needs.
+addopts = ["-n", "auto", "--dist", "loadfile"]
 
 [tool.ruff]
 # Ruff's default rule set, with no exceptions so far; any added go under [tool.ruff.lint] with the reason.

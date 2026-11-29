@@ -78,6 +78,8 @@ uv run ruff check
 uv run pytest
 ```
 
+pytest runs on every core. `uv run pytest -n0` runs the tests one at a time, as a debugger needs.
+
 CI checks each pull request's commit messages against the rules in [CLAUDE.md](CLAUDE.md#commits). To have git run the same check on each commit, install the hook once from the repository's root:
 
 ```bash

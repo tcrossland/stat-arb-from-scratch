@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
-import json
+import shutil
 
 import numpy as np
 import pytest
 
 from helpers import MARKET_CAL
-from runner_helpers import DEV_END, market_long, market_settings
+from runner_helpers import DEV_END, LATER, STATE, market_long, written
 from statarb.backtest import experiments
 from statarb.backtest.trials import HOLDOUT_KINDS, trial_sharpes
 from statarb.models import report
@@ -22,36 +21,25 @@ from statarb.models.holdout import (
     development_trials,
     run_holdout,
 )
-from statarb.models.run import PARTIAL, log_entries, run_development, trial_sets
+from statarb.models.run import PARTIAL, trial_sets
 from statarb.signals.tables import cut_after
-
-STATE = {"git_commit": "c0ffee", "git_dirty": False, "config_overlay": None, "price_source": "synthetic", "price_snapshot": "2026-01-01"}
-NOW = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
-LATER = dt.datetime(2026, 1, 2, tzinfo=dt.UTC)
-
-
-def _written(entries: list[dict]) -> list[dict]:
-    """Entries as the log holds them, after JSON."""
-    return [json.loads(json.dumps(e, sort_keys=True)) for e in entries]
 
 
 def _holdout_log(h, state=STATE) -> list[dict]:
-    return _written([experiments.entry(c, m, 0, state, LATER) for c, m in h.entries])
+    return written([experiments.entry(c, m, 0, state, LATER) for c, m in h.entries])
 
 
 @pytest.fixture(scope="module")
-def logged(tmp_path_factory):
-    s = market_settings()
-    models = tmp_path_factory.mktemp("models")
-    res = run_development(s, market_long(), models, {})
-    return s, models, res, _written(log_entries(res.outcomes, res.logged, s.mc, s.cfg, STATE, NOW))
+def logged(phase5_development, phase5_holdout):
+    """Settings, the holdout's model directory, the development results and the development log (conftest.py)."""
+    s, _, res = phase5_development
+    models, log, _ = phase5_holdout
+    return s, models, res, log
 
 
 @pytest.fixture(scope="module")
-def read(logged):
-    s, models, _, log = logged
-    walks = check_ready(log, s, STATE, repeat=False)
-    return run_holdout(s, market_long(), models, walks, development_trials(log, {}), development_rates(log))
+def read(phase5_holdout):
+    return phase5_holdout[2]
 
 
 # --- the read ----------------------------------------------------------------------------------------
@@ -127,11 +115,11 @@ def test_holdout_report_rebuilds_byte_for_byte(read, tmp_path) -> None:
 
 
 @pytest.mark.slow
-def test_repeat_reproduces_the_logged_read(logged, read) -> None:
+def test_repeat_reproduces_the_logged_read(logged, read, tmp_path) -> None:
     s, models, _, log = logged
     full = log + _holdout_log(read)
     walks = check_ready(full, s, STATE, repeat=True)
-    again = run_holdout(s, market_long(), models, walks, development_trials(full, {}), development_rates(full))
+    again = run_holdout(s, market_long(), shutil.copytree(models, tmp_path / "models"), walks, development_trials(full, {}), development_rates(full))
     check_reproduced(full, again.entries)
     tampered = [dict(e, metrics={**e["metrics"], "sharpe": 9.0}) if e["config"]["kind"] == "holdout path" else e for e in full]
     with pytest.raises(ValueError, match="differs from the logged"):
