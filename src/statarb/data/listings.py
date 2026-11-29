@@ -1,4 +1,4 @@
-"""Each ticker's listing exchange by date, from `config/listings.toml` (docs/plans/auction-closes.md).
+"""Each ticker's listing exchange by date, from `config/listings.toml` (docs/plans/archive/auction-closes.md).
 
 The file gives every ticker's exchange when it was read (`[current]`) and each
 transfer since 2016 (`[[transfer]]`), with the first session on the new

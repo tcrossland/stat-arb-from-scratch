@@ -17,7 +17,7 @@ A research project: build a simplified, daily-frequency version of a cross-secti
 | `docs/phases/phase-NN/` | each phase's `brief.md` and `review.md` | a phase starts or ends |
 | `docs/decisions/` | decision records (ADRs), indexed in its `README.md` | scope, data source or methodology changes |
 | `docs/backlog.md` | deferred work, each item with a trigger, why and action: Now links the plan being built, Next is under a heading for the event each item should land by, Later holds the rest | work is deferred, a trigger arrives, or an item is taken up |
-| `docs/plans/` | a plan for each piece of work large enough to need one, with a status line: purpose, constraints, design, steps | work needs a plan before it is built, or planned work is built or dropped |
+| `docs/plans/` | a plan for each piece of work large enough to need one, with a status line: purpose, constraints, design, steps; done plans in `docs/plans/archive/` | work needs a plan before it is built, or planned work is built or dropped; a done plan moves to the archive with `git mv` |
 | `docs/architecture.md` | packages, runners, config files, what each reads and writes, external libraries | a module, runner, config file or library is added or renamed |
 | `docs/data-model.md` | stored tables, columns, keys and join rules | a stored table is added or changed |
 | `docs/time-discipline.md` | what is known when, by phase | a timing assumption is added |
