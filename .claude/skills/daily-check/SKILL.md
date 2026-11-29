@@ -1,6 +1,6 @@
 ---
 name: daily-check
-description: Check whether the forward run's scheduled jobs on this host have run, what each did, and what changed since the run before. Covers the reversal daily job, the momentum job that follows it, and the Sunday drift report. Use when asked whether the daily job has run, finished or failed, what the latest ledger day made, or what changed in the run.
+description: Check whether the forward run's scheduled jobs on this host have run, what each did, and what changed since the run before. Covers the reversal daily job, the momentum job that follows it, and the two Sunday drift reports. Use when asked whether the daily job has run, finished or failed, what the latest ledger day made, or what changed in the run.
 ---
 
 # Check the scheduled jobs
@@ -22,15 +22,15 @@ The clone is that path less `/data/paper/daily.log`. Call it `$CLONE` below. If 
 Each job's time is in its agent's `StartCalendarInterval`, in the host's local time:
 
 ```bash
-for j in daily momentum drift; do f=~/Library/LaunchAgents/local.stat-arb-forward.$j.plist; [ -f "$f" ] && echo "$j: $(plutil -extract StartCalendarInterval json -o - "$f")"; done
+for j in daily momentum drift momentum-drift; do f=~/Library/LaunchAgents/local.stat-arb-forward.$j.plist; [ -f "$f" ] && echo "$j: $(plutil -extract StartCalendarInterval json -o - "$f")"; done
 ```
 
-The drift report has a `Weekday` (0 is Sunday) and runs once a week. A job whose time today has not come yet has not missed its run: say when it is due.
+The two drift reports have a `Weekday` (0 is Sunday) and run once a week, the momentum run's after the reversal run's. A job whose time today has not come yet has not missed its run: say when it is due.
 
 ## 2. Is a job running?
 
 ```bash
-for j in daily momentum drift; do echo "$j: $(launchctl print gui/$(id -u)/local.stat-arb-forward.$j 2>&1 | grep -E '^\s*(state|runs|pid|last exit code) =' | tr -s ' \t' ' ' | tr '\n' ';')"; done
+for j in daily momentum drift momentum-drift; do echo "$j: $(launchctl print gui/$(id -u)/local.stat-arb-forward.$j 2>&1 | grep -E '^\s*(state|runs|pid|last exit code) =' | tr -s ' \t' ' ' | tr '\n' ';')"; done
 ```
 
 `state = running` with a `pid` means it is running now. The daily job then names its current stage in its log: each stage writes a start line and a `done in` line with the UTC time, and the stage with a start line and no end line is the one running. The download also prints `prices: N/515` as it goes.
@@ -59,7 +59,7 @@ Columns a run log lacks, as older lines do, come back empty with `union_by_name`
 
 **The momentum job** keeps a run log per path in `$CLONE/data/paper-momentum/<path>/runs.jsonl`, one folder per path beside `processed`, `reference` and `backup`, and its log in `$CLONE/data/paper-momentum/momentum.log`. Run the same query on each path's run log. It reads the sessions the reversal ledger recorded, so it can only be as far on as the daily job. `incomplete` means the session it waited for was not in the reversal ledger within the hour; the next run retries.
 
-**The drift report** writes `$CLONE/reports/phase-06/drift/<last session>.md`. On a Sunday after its time, check that a new report is there and read its Verdict section.
+**The drift reports** write `$CLONE/reports/phase-06/drift/<last session>.md` for the reversal run and `$CLONE/reports/phase-08/forward/drift/<path>/<last session>.md` for each momentum path; the momentum one logs to `$CLONE/data/paper-momentum/drift.log`. On a Sunday after their times, check that each new report is there and read its Verdict section, and in a momentum path's report its section "Snapshots against the reversal run's".
 
 ## 4. What the new ledger day made
 

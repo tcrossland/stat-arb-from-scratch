@@ -10,15 +10,11 @@ Deferred work, variants and open questions: anything not being built now.
 - The list is walked at each phase review, and whenever a trigger arrives or the backlog is triaged. An item leaves by being taken up in a brief or a plan, turned into a decision record if it changes scope, data source or methodology, retriggered, or deleted. The review, or the commit that changes the backlog, says which.
 - An item's title is fixed once written: reviews and decision records refer to items by title.
 
+## Now
+
+- "A drift report for the momentum forward run": [the plan](plans/momentum-drift-report.md).
+
 ## Next
-
-### During the forward run
-
-#### A drift report for the momentum forward run
-
-- **Trigger:** the first weekly pull request that carries the momentum run's daily notes. [Decision record 0010](decisions/0010-momentum-forward-run.md) defers the report to then.
-- **Why:** the reversal run's drift report rebuilds each ledger day from a later snapshot and checks it against the frozen path and the revision of past bars. The momentum run has no such check, so a mismatch between its ledger and its backtest would show only at the phase 8 review.
-- **Action:** run `statarb.paper.drift` for each momentum path, or generalise it as the paper package was for the momentum job, with its own report folder under `reports/phase-08/forward/`, on Sundays after the reversal run's report.
 
 ### From about 2026-12-14
 

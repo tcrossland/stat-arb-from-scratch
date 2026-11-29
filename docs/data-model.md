@@ -290,7 +290,8 @@ Decision record 0010's run (`statarb.paper.momentum`) keeps the same records for
 - `data/paper-momentum/processed/<snapshot>/` and `data/paper-momentum/reference/<snapshot>/`, the tables above built from the same snapshots as the reversal run's, in a directory of their own so neither job prunes the other's.
 - `data/paper-momentum/backup/`, a clone of the private repository in `STATARB_MOMENTUM_BACKUP_REMOTE`, with each path's ledger in a folder of the path's name.
 - `reports/phase-08/forward/frozen-<path>.json`, committed, written once after the path's backtest is logged: `strategy`, the `config` of its `momentum forward path` log entry less `kind`, `first_date`, `last_date` and `start`, plus `price_source`; `files`, as in the reversal run's record; and `momentum`, `config/momentum_forward.toml` without the hashes. Its hash is the path's `config_hash` there and in every ledger day.
-- `reports/phase-08/forward/daily/<path>/YYYY-MM-DD.md`, committed, a note per ledger day as above with no calibration slope. The dirty flag of either run ignores both runs' notes.
+- `reports/phase-08/forward/daily/<path>/YYYY-MM-DD.md`, committed, a note per ledger day as above with no calibration slope. The dirty flag of either run ignores both runs' notes and drift reports.
+- `reports/phase-08/forward/drift/<path>/YYYY-MM-DD.md` and a chart of the same name, committed, one per run of `statarb.paper.momentum drift`: the drift report above for the path, against its development backtest, without the calibration slope and the expected move. In place of the changes between consecutive daily snapshots, which the reversal run's report lists for the snapshots both runs read, it lists any ledger day not built from the snapshot the reversal ledger records for its session.
 
 ## Joins
 

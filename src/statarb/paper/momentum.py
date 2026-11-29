@@ -4,6 +4,7 @@
     uv run python -m statarb.paper.momentum frozen [--write]  # check each path's frozen record, or write it once
     uv run python -m statarb.paper.momentum reproduce         # the reproduction check on its own
     uv run python -m statarb.paper.momentum daily [--now T]   # the daily job: every due session of each path
+    uv run python -m statarb.paper.momentum drift [--now T]   # the weekly drift report of each path
 
 Two paths, total-return and residual momentum, each through the decile sort
 held in overlapping slices (`statarb.paper.day.MomentumRule`), on the reversal
@@ -33,6 +34,15 @@ differ only in the strategy.
   rebuilds each path's backtest on reference tables, requiring its logged
   metrics exactly. It refuses a data folder that overlaps the reversal run's or
   the reversal run's backup remote.
+- **Drift report.** The reversal run's weekly report (`statarb.paper.drift`) for
+  each path, written to reports/phase-08/forward/drift/<path>/, against the
+  path's logged backtest rebuilt on the reference tables, with the measures a
+  strategy with no calibration has. It leaves out each snapshot against the one
+  before and the source's failed tickers, which the reversal run's report lists
+  for the snapshots both runs read, and adds a check that each ledger day was
+  built from the snapshot the reversal ledger records for its session. Decision
+  record 0010's amendment of 2026-11-28 lets it read the forward days. Like the
+  job, it checks the frozen records first and takes the job's lock.
 """
 
 from __future__ import annotations
@@ -63,11 +73,11 @@ from statarb.config import (
     resolve_path,
 )
 from statarb.data import cache
-from statarb.data.schema import exchange_today
+from statarb.data.schema import DATE, exchange_today
 from statarb.io import read_parquet
 from statarb.models.run import Settings, build_period_lab, load_settings
 from statarb.paper import backup as backup_
-from statarb.paper import daily, frozen, ledger, reproduce
+from statarb.paper import daily, drift, frozen, ledger, reproduce
 from statarb.paper.config import DECILE
 from statarb.paper.day import (
     MomentumRule,
@@ -76,12 +86,14 @@ from statarb.paper.day import (
     forecast_signal,
     momentum_strategy,
     panels_on,
+    strategy_panels,
 )
 
 NAME = "momentum_forward"                          # config/momentum_forward.toml
 KIND = "momentum forward path"                     # `config.kind` of a path's log entry
 LOG = Path("phase-08") / "experiments.jsonl"       # under [paths] reports
 NOTES = daily.MOMENTUM_NOTES                        # under [paths] reports, one folder per path
+DRIFT = daily.MOMENTUM_DRIFT                        # under [paths] reports, one folder per path
 REMOTE_ENV = "STATARB_MOMENTUM_BACKUP_REMOTE"
 LEDGER, RUNS, LOCK, BACKUP, PROCESSED, REFERENCE = "ledger", "runs.jsonl", "daily.lock", "backup", "processed", "reference"
 OMIT = ("kind", "first_date", "last_date", "start")   # in a path's log entry, not in its frozen record: the start is its first book
@@ -498,6 +510,88 @@ def run_daily(root: Path, now: dt.datetime, started: float) -> list[tuple[str, d
         return results
 
 
+# Drift report ------------------------------------------------------------------------------------------
+
+
+def snapshots_apart(frame: pd.DataFrame, reversal: Path) -> pd.DataFrame:
+    """Ledger days whose snapshot is not the one the reversal ledger records for the session, with the reversal's (None if it has none)."""
+    per_day = frame.groupby(DATE, sort=True)["snapshot"].first()
+    rows = [
+        {"date": date, "snapshot": str(snap), "reversal": theirs}
+        for date, snap in per_day.items()
+        if (theirs := recorded_snapshot(reversal, pd.Timestamp(date))) != snap
+    ]
+    return pd.DataFrame(rows, columns=["date", "snapshot", "reversal"]).astype({"date": "datetime64[ns]"})
+
+
+def drift_reference(root: Path, cfg: MomentumConfig) -> dict[str, pd.DataFrame]:
+    """The reference tables from the pinned snapshot, built only if no run of the job has left them complete."""
+    path, digest = reproduce.reference(root)
+    out = paper_dir(root, cfg) / REFERENCE / path.name
+    if not (out / daily.COMPLETE).exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        daily.build_tables(root, path.name, digest, out)
+    return daily.read_tables(out)
+
+
+def path_drift(root: Path, now: dt.datetime, cfg: MomentumConfig, spec: PathSpec, strategy: Strategy,
+               latest: Callable[[], tuple[str, dict[str, pd.DataFrame]]], reference: Callable[[], dict[str, pd.DataFrame]]) -> drift.Drift | None:
+    """One path's report, or None if its ledger has no day yet: call `require` first."""
+    folder = paper_dir(root, cfg) / spec.name
+    frame = drift.read_ledger(folder / LEDGER)
+    if frame.empty:
+        return None
+    first, last = cfg.first, pd.Timestamp(frame[DATE].max())
+    entry = frozen_entry(root, spec)
+    ref = reproduce.frozen_panels(reference(), strategy, entry)
+    snapshot, tables = latest()
+    panels = strategy_panels(tables, last, first, strategy)
+    ramp_up = drift.ramp_up(panels, strategy)
+    return drift.Drift(
+        last=last,
+        first=first,
+        entry=entry["config_id"],
+        **drift.against_reference(frame, panels, ref, strategy, ramp_up),
+        slope_band=None,
+        bars=None,
+        source_failed=None,
+        **drift.operations(frame, folder / RUNS, cfg.run.calendar, first, cfg.run.run_time, now),
+        snapshot=snapshot,
+        ramp_up=ramp_up,
+        run=f"momentum forward run ({spec.name} path)",
+        command="uv run python -m statarb.paper.momentum drift",
+        snapshots_apart=snapshots_apart(frame, reversal_ledger(root)),
+    )
+
+
+def path_drifts(root: Path, now: dt.datetime) -> list[tuple[PathSpec, drift.Drift | None]]:
+    """Each path's report, refusing first if a frozen record does not match. The paths share their tables."""
+    require(root)                       # before anything else is read, as the job does
+    cfg, s = load_momentum_config(root), load_settings(root)
+    base = paper_dir(root, cfg)
+    latest = once(lambda: drift.latest_tables(base))
+    reference = once(lambda: drift_reference(root, cfg))
+    with daily.locked(base / LOCK):
+        return [(spec, path_drift(root, now, cfg, spec, cfg.strategy(s, spec), latest, reference)) for spec in cfg.runs]
+
+
+def write_drifts(root: Path, now: dt.datetime) -> list[dict[str, Any]]:
+    """Write each path's report; what was written, for the command's output."""
+    from statarb.paper.report import write_drift_report
+
+    out_root = frozen.reports_dir(root) / DRIFT
+    out = []
+    for spec, d in path_drifts(root, now):
+        if d is None:
+            out.append({"path": spec.name, "status": "nothing to report", "message": "the ledger has no day yet"})
+            continue
+        path = write_drift_report(d, out_root / spec.name)
+        outside = [c.measure.key for c in d.comparisons if c.verdict in ("below", "above")]
+        out.append({"path": spec.name, "status": "written", "report": str(path.relative_to(root)), "outside": outside,
+                    "snapshots_apart": len(d.snapshots_apart)})
+    return out
+
+
 # Entry point -------------------------------------------------------------------------------------------
 
 
@@ -510,6 +604,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("reproduce", help="rebuild each path's backtest and compare it with its log entry")
     dy = sub.add_parser("daily", help="process every due session of each path")
     dy.add_argument("--now", help="run as of this time (ISO 8601 with an offset), for catch-up and checks")
+    dr = sub.add_parser("drift", help="write each path's weekly drift report")
+    dr.add_argument("--now", help="report as of this time (ISO 8601 with an offset), for the sessions still due")
     args = parser.parse_args(argv)
     started = time.monotonic()
     root = repo_root()
@@ -539,6 +635,10 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(problems), file=sys.stderr)
         return 1 if problems else 0
     now = dt.datetime.fromisoformat(args.now) if args.now else dt.datetime.now(dt.UTC)
+    if args.command == "drift":
+        for line in write_drifts(root, now):
+            print(json.dumps(line))
+        return 0
     results = run_daily(root, now, started)
     for name, r in results:
         print(json.dumps({"path": name, "status": r.status, "message": r.message, "processed": [f"{d:%Y-%m-%d}" for d in r.processed], "backup": r.backup}))

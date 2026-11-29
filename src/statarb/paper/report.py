@@ -1,4 +1,9 @@
-"""Phase 6 reports: reports/phase-06/choice.md and its charts, and the drift report (`write_drift_report`)."""
+"""Phase 6 reports: reports/phase-06/choice.md and its charts, and the drift report (`write_drift_report`).
+
+The drift report is also the momentum forward run's (decision record 0010), one per
+path: for a strategy with no calibration it leaves out the slope, the expected move
+and the parts the reversal run's report covers for both runs.
+"""
 
 from __future__ import annotations
 
@@ -215,14 +220,23 @@ def _dates(values) -> str:
 def drift_chart(d: Drift, path: Path) -> None:
     """Cumulative live net return inside the backtest's band, above the daily slope inside its range."""
     days = d.live_book.index
-    fig, (top, bottom) = plt.subplots(2, 1, figsize=(10, 6.5), sharex=True, gridspec_kw={"height_ratios": [1.4, 1]})
+    if d.slope_band is None:
+        fig, top = plt.subplots(figsize=(10, 4))
+        bottom = None
+    else:
+        fig, (top, bottom) = plt.subplots(2, 1, figsize=(10, 6.5), sharex=True, gridspec_kw={"height_ratios": [1.4, 1]})
     band = d.pnl_band.to_numpy() * PCT
     top.fill_between(days, band[:, 0], band[:, 1], color="tab:blue", alpha=0.15, lw=0, label="backtest, 1st to 99th percentile")
     top.plot(days, d.live_book["net"].cumsum() * PCT, color="black", lw=1.2, marker="o", ms=3, label="live")
     top.axhline(0, color="grey", lw=0.5)
     top.set_ylabel("cumulative net return on capital, %")
-    top.set_title(f"Forward run to {d.last.date()}: net return and calibration slope")
+    top.set_title(f"{d.run[:1].upper()}{d.run[1:]} to {d.last.date()}: net return" + ("" if bottom is None else " and calibration slope"))
     top.legend(fontsize=8, loc="upper left")
+    if bottom is None:
+        fig.autofmt_xdate()
+        fig.tight_layout()
+        save_figure(fig, path)
+        return
     s = d.live_signal["slope"]
     bottom.axhspan(*d.slope_band, color="tab:blue", alpha=0.15, lw=0, label="backtest, 5th to 95th percentile of days")
     bottom.plot(days, s, color="black", lw=1, marker="o", ms=3, label="live")
@@ -248,6 +262,12 @@ def _verdicts(d: Drift) -> list[str]:
         return f"within the backtest's {what}" if not outside else "outside: " + "; ".join(outside)
 
     core = by_group["turnover"] + by_group["signal"] + by_group["IC"]
+    if not d.calibrated:
+        return [
+            f"- Turnover, signal distribution and IC: {state(core, 'range')}.",
+            f"- P&L: {state(by_group['P&L'], 'wide band')}.",
+            f"- Gross exposure, for context: {state(by_group['book'], 'range')}.",
+        ]
     return [
         f"- Turnover, signal distributions and IC: {state(core, 'range')}.",
         f"- P&L: {state(by_group['P&L'], 'wide band')}.",
@@ -288,12 +308,18 @@ def _days_table(d: Drift) -> str:
         }
         for t, r in days.iterrows()
     ]
-    return table(pd.DataFrame(rows))
+    frame = pd.DataFrame(rows)
+    return table(frame if d.calibrated else frame.drop(columns=["slope", "expected move sd"]))
 
 
 def _revision_lines(d: Drift, shown: int) -> list[str]:
     out = ["## Data revisions\n", "### Each snapshot against the one before\n"]
-    if not d.bars:
+    if d.bars is None:
+        out.append(
+            "The run reads the reversal run's daily snapshots. Each against the one before, and the tickers the source failed to "
+            "return, are in the reversal run's drift report of the same week, in `reports/phase-06/drift/`.\n"
+        )
+    elif not d.bars:
         out.append("No daily snapshot yet besides the pinned one.\n")
     else:
         rows = [
@@ -332,20 +358,42 @@ def _revision_lines(d: Drift, shown: int) -> list[str]:
         + (" No revision so far would have changed a decision.\n" if changed.empty else " The days that differ:\n")
     )
     if len(changed):
-        out.append(
-            table(
-                pd.DataFrame(
-                    {
-                        "date": changed["date"].dt.strftime("%Y-%m-%d"),
-                        "names, target": changed["target_names"],
-                        "largest target change": [num(x) for x in changed["target_max"]],
-                        "names, expected move": changed["move_names"],
-                        "largest move change": [num(x) for x in changed["move_max"]],
-                    }
-                )
+        rows = pd.DataFrame(
+            {
+                "date": changed["date"].dt.strftime("%Y-%m-%d"),
+                "names, target": changed["target_names"],
+                "largest target change": [num(x) for x in changed["target_max"]],
+                "names, expected move": changed["move_names"],
+                "largest move change": [num(x) for x in changed["move_max"]],
+            }
+        )
+        out.append(table(rows if d.calibrated else rows[["date", "names, target", "largest target change"]]))
+        out.append("")
+    if d.snapshots_apart is not None:
+        out += _snapshot_lines(d)
+    return out
+
+
+def _snapshot_lines(d: Drift) -> list[str]:
+    """The momentum run's check that every ledger day read the snapshot the reversal ledger records for its session."""
+    apart = d.snapshots_apart
+    out = ["### Snapshots against the reversal run's\n"]
+    if apart.empty:
+        out.append(f"Each of the {len(d.live_book)} ledger days was built from the snapshot the reversal ledger records for its session.\n")
+        return out
+    out.append(f"{len(apart)} of {len(d.live_book)} ledger days were not built from the snapshot the reversal ledger records for their session:\n")
+    out.append(
+        table(
+            pd.DataFrame(
+                {
+                    "date": apart["date"].dt.strftime("%Y-%m-%d"),
+                    "snapshot": apart["snapshot"],
+                    "reversal ledger's": apart["reversal"].fillna("not in the reversal ledger"),
+                }
             )
         )
-        out.append("")
+    )
+    out.append("")
     return out
 
 
@@ -369,6 +417,7 @@ def _operations_lines(d: Drift, shown: int) -> list[str]:
     failures = r["backup_failures"]
     missing = ", ".join(f"{t:%Y-%m-%d} ({int(v)})" for t, v in d.missing_returns.items()) if len(d.missing_returns) else "none"
     failed = "; ".join(f"{k}: {', '.join(v)}" for k, v in d.source_failed.items()) if d.source_failed else "none"
+    source = [] if d.source_failed is None else [f"- Tickers the source failed to return: {failed}."]
     out = [
         "## Operations\n",
         f"- Runs logged: {r['runs']} (" + ", ".join(f"{k} {v}" for k, v in sorted(r["by_status"].items())) + ").",
@@ -376,7 +425,7 @@ def _operations_lines(d: Drift, shown: int) -> list[str]:
         _cost_line(r),
         f"- Sessions due and not yet in the ledger: {_dates(d.lagging)}.",
         f"- Days with held names that had no return (booked as zero): {missing}.",
-        f"- Tickers the source failed to return: {failed}.",
+        *source,
         f"- Frozen config hashes in the ledger: {', '.join(f'`{h}`' for h in d.config_hashes)}.",
         f"- Days run with uncommitted changes: {_dates(d.dirty_days)}.",
     ]
@@ -399,11 +448,11 @@ def write_drift_report(d: Drift, out_dir: Path) -> Path:
     chart = f"{name}.png"
     drift_chart(d, out_dir / chart)
     out = [
-        f"# Drift report: forward run to {name}\n",
+        f"# Drift report: {d.run} to {name}\n",
         (
-            f"Generated by `uv run python -m statarb.paper.drift`. The forward run from {d.first.date()} to {d.last.date()}: {n} "
+            f"Generated by `{d.command}`. The {d.run} from {d.first.date()} to {d.last.date()}: {n} "
             f"sessions in the ledger. Reference: the frozen path, log entry `{d.entry}`, from {lo.date()} to {hi.date()} on the "
-            f"reference tables. Live signal, expected move, slope and IC are rebuilt on the tables of snapshot {d.snapshot}. Each live "
+            f"reference tables. Live {'signal, expected move, slope and IC are' if d.calibrated else 'signal and IC are'} rebuilt on the tables of snapshot {d.snapshot}. Each live "
             "measure is a statistic over the run's days, compared with the same statistic over every window of as many days in the "
             "reference: within range is the 5th to 95th percentile of those windows, and the P&L band the 1st to 99th. Turnover "
             f"and gross exposure leave out the first {d.ramp_up} sessions, while the book fills from flat.\n"
@@ -417,7 +466,7 @@ def write_drift_report(d: Drift, out_dir: Path) -> Path:
             "\nNet return in per cent of capital; turnover and exposure as fractions of capital; percentile is the share of "
             "reference windows below the live value.\n"
         ),
-        f"![Net return and calibration slope]({chart})\n",
+        f"![Net return{' and calibration slope' if d.calibrated else ''}]({chart})\n",
         "## Each day\n",
         _days_table(d),
         "\nThe last day has no IC until the next session's residual is known.\n",
