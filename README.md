@@ -98,7 +98,7 @@ Most of the code is built around this pipeline's tables, but a few parts work on
 
 The [contract tests](tests/contract/) are tied to the pipeline rather than reusable: they are where a new signal, price source, portfolio rule or model library starts, since every registered implementation runs through the same checks.
 
-Help is welcome on one open question in particular: is there a published short-term reversal series, built by others and with terms that allow automated use, to compare with this project's decile book year by year? It would be the one check on the engine and the data together that does not rest on this project's own code ([backlog](docs/backlog.md#an-independent-short-term-reversal-series)). Issues and questions are welcome.
+Help is welcome on one open question in particular: is there a published short-term reversal series, built by others and with terms that allow automated use, to compare with this project's decile book year by year? It would be the one check on the engine and the data together that does not rest on this project's own code ([plan](docs/plans/reversal-comparison.md)). Issues and questions are welcome.
 
 ## Disclaimer
 

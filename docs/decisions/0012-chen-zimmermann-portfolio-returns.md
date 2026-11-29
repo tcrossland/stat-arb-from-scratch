@@ -61,4 +61,4 @@ The choices below rest on construction and on what phase 8 runs, not on those fi
 - The description puts the project's result in a longer record, built from other data, and gives phase 8's momentum result a published series to stand beside. It does not test anything the project built.
 - The series end in 2025-12, so the forward run's sessions are never compared. A new release, so far about yearly in October, extends the overlap as a new snapshot.
 - Their daily portfolio files are not used: they hold daily returns of the same monthly portfolios, not a daily signal.
-- When this record is accepted, the README's open question is answered: its "Reuse it" paragraph and the backlog item change in the same commit as the first report.
+- The backlog item is taken up by the plan for the runner. The README's open question is answered with the first report: its "Reuse it" paragraph changes in the same commit.

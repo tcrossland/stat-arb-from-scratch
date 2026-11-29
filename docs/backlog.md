@@ -13,6 +13,7 @@ Deferred work, variants and open questions: anything not being built now.
 ## Now
 
 - "A drift report for the momentum forward run": [the plan](plans/momentum-drift-report.md).
+- "An independent short-term reversal series": [the plan](plans/reversal-comparison.md).
 
 ## Next
 
@@ -175,12 +176,6 @@ Deferred work, variants and open questions: anything not being built now.
 - **Trigger:** the cross-phase summary lands, since it is the first report that needs navigation across phases.
 - **Why:** GitHub renders the current markdown well. A site pays off once reports from several phases need cross-phase comparison and navigation.
 - **Action:** write a decision record that evaluates Zensical, its licence read from its own metadata first. It is pre-1.0, so pin it, and build with `zensical build --strict` so a broken link fails CI. It should render committed reports without executing code in CI, since `data/` is git-ignored. Until then, keep `reports/` as GitHub-friendly markdown with relative links.
-
-### An independent short-term reversal series
-
-- **Trigger:** a published series with terms that allow automated use is found, as the [README](../README.md#reuse-it) asks readers, or the forward run's review, whichever comes first. Moved from the phase 6 review, since no phase needs it and it is the check a reader would ask for.
-- **Why:** every check on the engine so far runs on this project's own data and code. A published short-term reversal factor, built by others from other data over the same years, would show whether the decile book's P&L moves with it by year, a check on the engine and the data together that no internal test gives.
-- **Action:** find a published daily or monthly short-term reversal series, read its terms of use, and write a decision record before downloading it, since it is a new data source. Compare its returns by year with the raw-reversal decile book's gross P&L; do not use it in any signal.
 
 ### exchange-calendars under pandas 4
 
