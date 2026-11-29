@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
-import json
 import shutil
 from dataclasses import replace
 
@@ -12,18 +11,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from runner_helpers import market_long, market_settings
+from runner_helpers import LATER, STATE, market_long, written
 from statarb.backtest import experiments
 from statarb.backtest.trials import path_id, trial_sharpes
 from statarb.config import load_config
 from statarb.models.forecast import ModelHashError
-from statarb.models.holdout import (
-    check_ready,
-    development_rates,
-    development_trials,
-    run_holdout,
-)
-from statarb.models.run import DECILE, PARTIAL, log_entries, run_development
+from statarb.models.run import DECILE, PARTIAL
 from statarb.paper import day, frozen, report, reproduce
 from statarb.paper.choice import (
     CHOICE,
@@ -46,28 +39,21 @@ from statarb.paper.config import (
     model_horizon,
 )
 
-STATE = {"git_commit": "c0ffee", "git_dirty": False, "config_overlay": None, "price_source": "synthetic", "price_snapshot": "2026-01-01"}
-NOW, LATER, LATEST = (dt.datetime(2026, 1, d, tzinfo=dt.UTC) for d in (1, 2, 3))
-
-
-def _written(entries: list[dict]) -> list[dict]:
-    return [json.loads(json.dumps(e, sort_keys=True)) for e in entries]
+LATEST = dt.datetime(2026, 1, 3, tzinfo=dt.UTC)
 
 
 @pytest.fixture(scope="module")
-def models(tmp_path_factory):
-    """Where phase 5 saves its block models, development and holdout."""
-    return tmp_path_factory.mktemp("models")
+def models(phase5_holdout):
+    """Where phase 5 saved its block models, development and holdout (conftest.py)."""
+    return phase5_holdout[0]
 
 
 @pytest.fixture(scope="module")
-def phase5(models):
-    """Phase 5's log on the synthetic market: the development run, then the holdout read."""
-    s = market_settings()
-    res = run_development(s, market_long(), models, {})
-    log = _written(log_entries(res.outcomes, res.logged, s.mc, s.cfg, STATE, NOW))
-    h = run_holdout(s, market_long(), models, check_ready(log, s, STATE, repeat=False), development_trials(log, {}), development_rates(log))
-    return s, log + _written([experiments.entry(c, m, 0, STATE, LATER) for c, m in h.entries])
+def phase5(phase5_development, phase5_holdout):
+    """Phase 5's log on the synthetic market: the development run, then the holdout read (conftest.py)."""
+    s = phase5_development[0]
+    _, log, h = phase5_holdout
+    return s, log + written([experiments.entry(c, m, 0, STATE, LATER) for c, m in h.entries])
 
 
 @pytest.fixture(scope="module")
@@ -203,7 +189,7 @@ def test_refuses_a_trailing_path_unlike_phase_5s(phase5) -> None:
 @pytest.mark.slow
 def test_only_new_development_paths_are_trials(chosen, phase5) -> None:
     _, log = phase5
-    entries = _written(choice_entries(chosen, STATE, LATEST))
+    entries = written(choice_entries(chosen, STATE, LATEST))
     before = trial_sharpes(log)
     after = trial_sharpes(log + entries)
     new = set(after) - set(before)
@@ -232,7 +218,7 @@ def test_entries_are_choice_paths_then_diagnostic_paths(chosen) -> None:
 
 @pytest.mark.slow
 def test_report_rebuilds_byte_for_byte(chosen, tmp_path) -> None:
-    log = _written(choice_entries(chosen, STATE, LATEST))
+    log = written(choice_entries(chosen, STATE, LATEST))
     a, b = tmp_path / "a", tmp_path / "b"
     report.write_choice_report(chosen, log, a)
     report.write_choice_report(chosen, log, b)
@@ -261,7 +247,7 @@ def test_refuses_a_slope_rule_list_without_trailing_first() -> None:
 
 @pytest.fixture(scope="module")
 def phase6(chosen):
-    return _written(choice_entries(chosen, STATE, LATEST))
+    return written(choice_entries(chosen, STATE, LATEST))
 
 
 def _frozen(phase5, phase6, models, forecast: str, rule: str, slope_rule: str, book: float):

@@ -38,11 +38,9 @@ _long, _settings = market_long, market_settings
 
 
 @pytest.fixture(scope="module")
-def developed(tmp_path_factory):
-    models = tmp_path_factory.mktemp("models")
-    s = _settings()
-    s.validate()
-    return s, models, run_development(s, _long(), models, {})
+def developed(phase5_development):
+    """Settings, model directory and results of the development run, shared with the other phase 5 modules (conftest.py)."""
+    return phase5_development
 
 
 # --- end to end ------------------------------------------------------------------------------------

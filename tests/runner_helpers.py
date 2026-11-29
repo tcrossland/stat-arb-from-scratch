@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
+import json
 
 import pandas as pd
 
@@ -13,6 +15,15 @@ from statarb.models.run import Settings
 from statarb.portfolio.config import PortfolioConfig
 
 DEV_END = 260
+
+# The run state and times the phase 5 and phase 6 logs on the synthetic market are written with.
+STATE = {"git_commit": "c0ffee", "git_dirty": False, "config_overlay": None, "price_source": "synthetic", "price_snapshot": "2026-01-01"}
+NOW, LATER = (dt.datetime(2026, 1, d, tzinfo=dt.UTC) for d in (1, 2))
+
+
+def written(entries: list[dict]) -> list[dict]:
+    """Entries as the log holds them, after JSON."""
+    return [json.loads(json.dumps(e, sort_keys=True)) for e in entries]
 
 
 def market_long() -> dict[str, pd.DataFrame]:
