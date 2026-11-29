@@ -98,7 +98,7 @@ Deferred work, variants and open questions: anything not being built now.
   - **Low volatility and betting against beta** (Frazzini and Pedersen, 2014): long low-beta, short high-beta, scaled to be beta-neutral, monthly.
   - **Time-series momentum** (Moskowitz, Ooi and Pedersen, 2012) on the sector ETFs and SPY already in the data.
   - **A regime filter for reversal:** switch the baseline off in states where it has failed, building on the phase 6 slope evidence.
-  - Before choosing, read Chen and Zimmermann's Open Source Asset Pricing replications as the list of what has been tried (licence not yet read).
+  - Before choosing, read Chen and Zimmermann's Open Source Asset Pricing replications as the list of what has been tried. Their code is GPL-2.0 (the repository's LICENSE, read 2026-11-29), so it is reimplemented from the papers and never copied. Their data are CC BY 4.0 (the Hugging Face dataset card, read 2026-11-29), so a comparison with their portfolio returns needs only a citation.
   - **A second strategy is built in this repository, as phase 7 and on, not in one of its own.**
     - The trial count reads the experiment logs under one reports directory (`repository_trials` in `statarb.backtest.trials`), so every configuration of every strategy counts against the bar with no further work. A second repository would need its logs joined to these by hand.
     - "Combining strategies" builds one book through one optimiser, which needs both forecasts on the same tables and the same engine.
