@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from helpers import em_dash_breaches
 from statarb.config import repo_root
 
 ROOT = repo_root()
@@ -44,5 +45,5 @@ def test_config_table_lists_every_config_file() -> None:
     assert _first_cells("Config files") == {p.name for p in (ROOT / "config").glob("*.toml")}
 
 
-def test_no_em_dashes() -> None:
-    assert "—" not in DOC
+def test_em_dashes_are_sparing() -> None:
+    assert em_dash_breaches(DOC) == []

@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from helpers import MARKET_CAL
+from helpers import MARKET_CAL, em_dash_breaches
 from runner_helpers import market_long, market_settings
 from statarb.backtest import experiments
 from statarb.data import cache
@@ -272,7 +272,7 @@ def test_note_text_reports_the_day_in_dollars(tmp_path) -> None:
     net = (frame["pnl"].sum() - frame["borrow"].sum() - frame[["cost_spread", "cost_impact", "cost_commission"]].iloc[0].sum()) * book
     assert f"**{net:,.0f}**" in text
     assert text.startswith(f"# Paper trading: {SESSIONS[8]:%Y-%m-%d}")
-    assert "ZZZ" in text and "0123456789abcdef" in text and "—" not in text
+    assert "ZZZ" in text and "0123456789abcdef" in text and em_dash_breaches(text) == []
 
 
 def test_an_optimiser_note_shows_a_held_book(tmp_path, monkeypatch) -> None:

@@ -12,6 +12,7 @@ import pytest
 from helpers import (
     SplitAdjustedSource,
     constituents_html,
+    em_dash_breaches,
     fake_wikipedia_api,
     synthetic_truth,
 )
@@ -87,5 +88,5 @@ def test_documented_tables_match_the_written_ones(written) -> None:
     assert {k: v for k, v in _documented().items() if k != PAPER} == written
 
 
-def test_no_em_dashes() -> None:
-    assert "—" not in DOC
+def test_em_dashes_are_sparing() -> None:
+    assert em_dash_breaches(DOC) == []

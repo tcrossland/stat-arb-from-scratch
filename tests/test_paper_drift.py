@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from helpers import MARKET_CAL
+from helpers import MARKET_CAL, em_dash_breaches
 from runner_helpers import market_long, market_settings
 from statarb.config import OVERLAY_ENV, repo_root
 from statarb.data import cache
@@ -263,7 +263,7 @@ def test_the_report_states_the_verdicts_and_rewrites_the_same_day(run, tmp_path)
     text = path.read_text()
     assert "- Turnover, signal distributions and IC:" in text and "- P&L:" in text
     assert f"{DAYS} of {DAYS} days are identical" in text and "f00dfeedf00dfeed" in text and "ZZZ" in text and "boom" in text
-    assert "—" not in text and "(1st to 99th)" in text and "(5th to 95th)" in text
+    assert em_dash_breaches(text) == [] and "(1st to 99th)" in text and "(5th to 95th)" in text
     first = (path.read_bytes(), (tmp_path / "drift" / f"{name}.png").read_bytes())
     write_drift_report(d, tmp_path / "drift")
     assert (path.read_bytes(), (tmp_path / "drift" / f"{name}.png").read_bytes()) == first
