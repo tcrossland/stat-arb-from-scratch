@@ -270,6 +270,32 @@ def test_the_report_states_the_verdicts_and_rewrites_the_same_day(run, tmp_path)
     assert sorted(p.name for p in (tmp_path / "drift").iterdir()) == [f"{name}.md", f"{name}.png"]
 
 
+def _compared(key: str, live: float, days: int = 5) -> drift.Comparison:
+    """A comparison against a reference range of 0 to 1; no days means no data."""
+    measure = next(m for m in drift.MEASURES if m.key == key)
+    return drift.Comparison(measure, live, days, 0.0, 1.0, 50.0, 10 if days else 0)
+
+
+def test_a_verdict_line_names_what_it_measured_when_part_has_no_data() -> None:
+    line = report.verdict_state([_compared("turnover", float("nan"), 0), _compared("signal_sd", 0.5), _compared("ic", 0.2)], "range")
+    assert line == (
+        "within the backtest's range (signal, cross-sectional standard deviation; IC, signal on d against the residual on d+1); "
+        "not yet measurable (turnover, fraction of capital a day)"
+    )
+
+
+def test_a_verdict_line_reports_a_measure_outside_beside_one_with_no_data() -> None:
+    line = report.verdict_state([_compared("turnover", float("nan"), 0), _compared("signal_sd", 0.5), _compared("ic", 1.5)], "range")
+    assert line == "outside: IC, signal on d against the residual on d+1 above its range; not yet measurable (turnover, fraction of capital a day)"
+
+
+def test_a_verdict_line_with_every_measure_or_none_keeps_its_short_form() -> None:
+    assert report.verdict_state([_compared("signal_sd", 0.5), _compared("ic", 0.2)], "range") == "within the backtest's range"
+    assert report.verdict_state([_compared("net", 0.5)], "wide band") == "within the backtest's wide band"
+    none = report.verdict_state([_compared("turnover", float("nan"), 0), _compared("exposure", float("nan"), 0)], "range")
+    assert none == "not yet measurable (turnover, fraction of capital a day; gross exposure, fraction of capital)"
+
+
 def test_nothing_to_report_without_a_ledger_day(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(drift, "load_config", lambda name, root=None: {"paths": {"paper": str(tmp_path), "raw": str(tmp_path / "raw")}})
     monkeypatch.delenv("STATARB_RAW", raising=False)

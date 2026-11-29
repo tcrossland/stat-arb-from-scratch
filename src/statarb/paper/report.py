@@ -250,28 +250,42 @@ def drift_chart(d: Drift, path: Path) -> None:
     save_figure(fig, path)
 
 
+def verdict_state(cs: list[Comparison], what: str) -> str:
+    """One verdict line's state: the result of the measures that have data, then those that have none yet.
+
+    A measure with no data, such as turnover while the book fills, does not hide
+    the result of the others in its line, which are named when it is partial.
+    """
+    measured = [c for c in cs if c.verdict != "no data"]
+    missing = "not yet measurable (" + "; ".join(c.measure.label for c in cs if c.verdict == "no data") + ")"
+    if not measured:
+        return missing
+    outside = [f"{c.measure.label} {c.verdict} its {what}" for c in measured if c.verdict != "within"]
+    if outside:
+        result = "outside: " + "; ".join(outside)
+    elif len(measured) < len(cs):
+        result = f"within the backtest's {what} (" + "; ".join(c.measure.label for c in measured) + ")"
+    else:
+        result = f"within the backtest's {what}"
+    return result if len(measured) == len(cs) else f"{result}; {missing}"
+
+
 def _verdicts(d: Drift) -> list[str]:
     by_group: dict[str, list[Comparison]] = {}
     for c in d.comparisons:
         by_group.setdefault(c.measure.group, []).append(c)
 
-    def state(cs: list[Comparison], what: str) -> str:
-        if any(c.verdict == "no data" for c in cs):
-            return "not yet measurable (" + ", ".join(c.measure.label for c in cs if c.verdict == "no data") + ")"
-        outside = [f"{c.measure.label} {c.verdict} its {what}" for c in cs if c.verdict != "within"]
-        return f"within the backtest's {what}" if not outside else "outside: " + "; ".join(outside)
-
     core = by_group["turnover"] + by_group["signal"] + by_group["IC"]
     if not d.calibrated:
         return [
-            f"- Turnover, signal distribution and IC: {state(core, 'range')}.",
-            f"- P&L: {state(by_group['P&L'], 'wide band')}.",
-            f"- Gross exposure, for context: {state(by_group['book'], 'range')}.",
+            f"- Turnover, signal distribution and IC: {verdict_state(core, 'range')}.",
+            f"- P&L: {verdict_state(by_group['P&L'], 'wide band')}.",
+            f"- Gross exposure, for context: {verdict_state(by_group['book'], 'range')}.",
         ]
     return [
-        f"- Turnover, signal distributions and IC: {state(core, 'range')}.",
-        f"- P&L: {state(by_group['P&L'], 'wide band')}.",
-        f"- Gross exposure and the calibration slope, for context: {state(by_group['book'] + by_group['slope'], 'range')}.",
+        f"- Turnover, signal distributions and IC: {verdict_state(core, 'range')}.",
+        f"- P&L: {verdict_state(by_group['P&L'], 'wide band')}.",
+        f"- Gross exposure and the calibration slope, for context: {verdict_state(by_group['book'] + by_group['slope'], 'range')}.",
     ]
 
 
