@@ -1,10 +1,10 @@
 # A drift report for the momentum forward run
 
-Status: in progress, 2026-11-28. Steps 1 to 4 built on 2026-11-28; step 5, the first run, is the owner's. Taken up from the backlog item "A drift report for the momentum forward run", whose trigger, the first weekly pull request that carries the momentum run's daily notes, has arrived.
+Status: done, 2026-11-29. Steps 1 to 4 merged in pull request 41. Step 5 on 2026-11-29: the first run by hand, timed in `docs/requirements.md` (pull request 43), and the Sunday agent loaded; its first scheduled run wrote both paths' reports, which reached `main` in pull request 44. Taken up from the backlog item "A drift report for the momentum forward run", whose trigger, the first weekly pull request that carries the momentum run's daily notes, had arrived.
 
 ## Purpose
 
-The reversal run's weekly drift report (`statarb.paper.drift`) checks the run against the frozen path over development, rebuilds every ledger day's decision from the latest snapshot, and lists the run's failures. The momentum forward run of [decision record 0010](../decisions/0010-momentum-forward-run.md) has no such check, so a mismatch between its ledgers and its backtest would show only at the phase 8 review. This work gives each momentum path the same report, written on Sundays after the reversal run's.
+The reversal run's weekly drift report (`statarb.paper.drift`) checks the run against the frozen path over development, rebuilds every ledger day's decision from the latest snapshot, and lists the run's failures. The momentum forward run of [decision record 0010](../../decisions/0010-momentum-forward-run.md) has no such check, so a mismatch between its ledgers and its backtest would show only at the phase 8 review. This work gives each momentum path the same report, written on Sundays after the reversal run's.
 
 ## Constraints
 
