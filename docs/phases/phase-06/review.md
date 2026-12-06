@@ -45,6 +45,8 @@ Counting only the stocks known on the day moved phase 2's raw control and s-scor
 | [Phase 2](../phase-02/review.md) | s-score break-even, bps one-way | 2.47 | 2.52 |
 | Phase 2 | s-score net Sharpe at 5 bps | −0.43 | −0.42 |
 | Phase 2 | s-score median open positions | 109 | 108 |
+| Phase 2 | s-score at the close-of-*t* fill and 0 bps (Avellaneda and Lee's fill), gross Sharpe | 0.51 | 0.53 |
+| Phase 2 | s-score at the close-of-*t* fill and 0 bps, net Sharpe | −0.40 | −0.38 |
 | Phase 2 | median gross Sharpe of the raw decile configurations | 0.51 | 0.53 |
 | Phase 2 | raw, *n* = 5, *k* = 5, gross Sharpe | 0.50 | 0.51 |
 | Phase 2 | best raw configuration's gross Sharpe | 0.78 | 0.77 |

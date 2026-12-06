@@ -20,6 +20,25 @@ Deferred work, variants and open questions: anything not being built now.
 - **Why:** the published results reproduce exactly only from the snapshot behind them, which is not redistributed. A reader who downloads their own gets Alpaca's later revisions to old data, so their numbers match closely, not exactly, and [reproducing the results](reproduce.md#checking-your-results) says the tolerance is not yet measured. The cache holds snapshots taken a day apart, too close to show what revisions do over weeks. Without a measured tolerance, a reader cannot tell a revision from an error in their rebuild. From phase 7 the same holds for MarketParquet's archive, which is corrected more often and carries no version ([phase 7 review](phases/phase-07/review.md#what-carries-forward)).
 - **Action:** select a daily-job snapshot at least four weeks after the pinned one in a config overlay (`STATARB_CONFIG_OVERLAY`), not in `[source]` of `config/data.toml`, which the frozen records of both forward runs hold. Run every runner that accepts another snapshot on it with the same code (phase 0 to the phase 5 development run; the holdout and choice runners stop by design), checking that each stops at its own last date and reads no forward day. Then compare each logged metric with the pinned snapshot's by `config_id`. State the largest difference per metric in "Checking your results" in `docs/reproduce.md`, in place of the note that it is not yet measured. Check the drift report's revision count against the same comparison.
 
+#### Revisions by date in the drift report
+
+- **Trigger:** the next pull request that changes `statarb.paper`, or the tolerance measurement above, whichever comes first. Sooner if a revision changes closes on more than a handful of rows, or changes a recorded decision.
+- **Why:** every revision Alpaca has made since the forward run began rewrites one or two whole past dates across most of the universe, rather than scattered bars. Counted on 2026-12-06 by comparing each revised pair of daily snapshots row by row with the source's rules, as `statarb.paper.drift.bar_changes` does:
+
+  | Snapshot | Against | Tickers | Rows | Dates rewritten |
+  |---|---|---|---|---|
+  | 2026-11-28 | 2026-11-26 | 363 | 699 | 2019-08-12, 2021-04-19 |
+  | 2026-12-03 | 2026-12-02 | 6 | 6 | 2022-03-08 |
+  | 2026-12-05 | 2026-12-04 | 335 | 335 | 2022-03-08 |
+
+  Every changed row changes its volume, and most change the high and low. Some change the open, and one row in the three snapshots changes its close. 2022-03-08 was rewritten in two steps, six tickers first and the rest two days later. Why the source rewrites these dates is not known.
+
+  The drift report's revision section counts tickers per snapshot and lists the 20 largest changes by ticker, so a rewrite of one date reads as hundreds of separate revisions, and the dates show only in each ticker's first and last columns. The decisions rebuilt from the latest snapshot have all matched so far. The fields these rewrites touch still matter outside the close: the cost model estimates spreads from the open, high and low, and takes dollar volume for impact and size groups (`statarb.backtest.costs.build_cost_inputs`), and the open prices the fills. A rebuild from a later snapshot inherits every such date.
+- **Action:**
+  - In the revision section, add a table per snapshot of rows changed by date and field, beside the ticker list, so a whole-date rewrite shows as one line and one that reaches the close stands out.
+  - In the tolerance measurement, attribute the differences between the pinned and later snapshots to these dates where they account for them, so the stated tolerance separates whole-date rewrites from scattered revisions.
+- **Constraints:** `statarb.paper` is code the jobs run, so the change reaches the jobs' clone only at a deliberate pull, after which the frozen and reproduction checks pass as before. It changes no table, metric or log entry, only the drift report's text. The new table holds counts and dates, no prices or volumes.
+
 ### The forward run's review
 
 #### Cash-out for names whose prices stop
