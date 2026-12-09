@@ -41,6 +41,19 @@ Deferred work, variants and open questions: anything not being built now.
 
 ### The forward run's review
 
+#### Market exposure in the drift report
+
+- **Trigger:** the next pull request that changes `statarb.paper`, or the forward run's review, whichever comes first. Sooner if the reversal run's realised correlation with the market stays above 0.5 at 30 sessions.
+- **Why:** the reversal optimiser holds the book's model beta near zero. In the frozen path's backtest, the book's market beta per dollar of gross (`beta_mean`, from each stock's trailing `beta_market` and the holdings) averaged 0.001 with a standard deviation of 0.009, and the book's fitted factor return had an annualised volatility of 0.28% against 4.7% for the whole book (`fitted_vol`, `ann_vol`). Measured on 2026-12-09 over the 14 ledger days from the first fill, the reversal book's daily net return had a correlation of 0.68 with the market ETF's open-to-open return and a realised beta of about 0.10, with a standard error near 0.03. Two days of large market moves account for part of it; without them the correlation is 0.48. Fourteen days cannot settle it, but a realised beta that size, against a model beta of about zero, would mean the trailing betas misstate the book's market risk, or that the strategy's returns depend on the market in a way the risk model does not see, as liquidity provision does in a sell-off.
+
+  The momentum paths ([decision record 0010](decisions/0010-momentum-forward-run.md)) are dollar-neutral, not beta-neutral, and their backtests carry market risk: total-return momentum's model beta averaged 0.054 with a standard deviation of 0.17, and residual momentum's −0.036 with 0.11. Their live realised betas over the same days, about 0.20 and 0.05, are within that spread.
+
+  The drift report compares signal, turnover, exposure, IC and P&L with the backtest, but nothing about market exposure.
+- **Action:**
+  - For each run, add to the drift report the book's model beta per day (holdings times `beta_market`, as `statarb.portfolio.run` computes it), the fitted share of the day's P&L, and the realised correlation and beta of the daily net return with the market ETF's open-to-open return. Compare each with the same statistic over the reference windows, as the report's other measures are compared.
+  - In the forward run's review, report the realised beta of each run with its standard error, and say whether the reversal book's market dependence is in the backtest or new.
+- **Constraints:** `statarb.paper` is code the jobs run, so the change reaches the jobs' clone only at a deliberate pull, after which the frozen and reproduction checks pass as before. The market ETF is already in every run's tables, so no data is added. The report gains correlations and betas, no prices or returns of the ETF.
+
 #### Cash-out for names whose prices stop
 
 - **Trigger:** the forward run's review, or sooner if a held name loses its prices during either forward run.
