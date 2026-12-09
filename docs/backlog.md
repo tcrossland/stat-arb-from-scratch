@@ -10,49 +10,23 @@ Deferred work, variants and open questions: anything not being built now.
 - The list is walked at each phase review, and whenever a trigger arrives or the backlog is triaged. An item leaves by being taken up in a brief or a plan, turned into a decision record if it changes scope, data source or methodology, retriggered, or deleted. The review, or the commit that changes the backlog, says which.
 - An item's title is fixed once written: reviews and decision records refer to items by title.
 
+## Now
+
+- "Tolerance for a rebuild from another snapshot" and "Revisions by date in the drift report", with the drift report's measures from "Market exposure in the drift report" and a lock for the reproduction checks run by hand: [the plan](plans/rebuild-tolerance.md).
+
 ## Next
-
-### From about 2026-12-14
-
-#### Tolerance for a rebuild from another snapshot
-
-- **Trigger:** a daily-job snapshot is four weeks past the pinned one of 2026-11-16, from about 2026-12-14. [Decision record 0003](decisions/0003-data-sources-alpaca-and-wikipedia.md) asked for the tolerance before publication; the repository has been public from the start, and the record's [amendment](decisions/0003-data-sources-alpaca-and-wikipedia.md#amendment-2026-11-26-the-rebuild-tolerance-after-publication) moves it to then.
-- **Why:** the published results reproduce exactly only from the snapshot behind them, which is not redistributed. A reader who downloads their own gets Alpaca's later revisions to old data, so their numbers match closely, not exactly, and [reproducing the results](reproduce.md#checking-your-results) says the tolerance is not yet measured. The cache holds snapshots taken a day apart, too close to show what revisions do over weeks. Without a measured tolerance, a reader cannot tell a revision from an error in their rebuild. From phase 7 the same holds for MarketParquet's archive, which is corrected more often and carries no version ([phase 7 review](phases/phase-07/review.md#what-carries-forward)).
-- **Action:** select a daily-job snapshot at least four weeks after the pinned one in a config overlay (`STATARB_CONFIG_OVERLAY`), not in `[source]` of `config/data.toml`, which the frozen records of both forward runs hold. Run every runner that accepts another snapshot on it with the same code (phase 0 to the phase 5 development run; the holdout and choice runners stop by design), checking that each stops at its own last date and reads no forward day. Then compare each logged metric with the pinned snapshot's by `config_id`. State the largest difference per metric in "Checking your results" in `docs/reproduce.md`, in place of the note that it is not yet measured. Check the drift report's revision count against the same comparison.
-
-#### Revisions by date in the drift report
-
-- **Trigger:** the next pull request that changes `statarb.paper`, or the tolerance measurement above, whichever comes first. Sooner if a revision changes closes on more than a handful of rows, or changes a recorded decision.
-- **Why:** every revision Alpaca has made since the forward run began rewrites one or two whole past dates across most of the universe, rather than scattered bars. Counted on 2026-12-06 by comparing each revised pair of daily snapshots row by row with the source's rules, as `statarb.paper.drift.bar_changes` does:
-
-  | Snapshot | Against | Tickers | Rows | Dates rewritten |
-  |---|---|---|---|---|
-  | 2026-11-28 | 2026-11-26 | 363 | 699 | 2019-08-12, 2021-04-19 |
-  | 2026-12-03 | 2026-12-02 | 6 | 6 | 2022-03-08 |
-  | 2026-12-05 | 2026-12-04 | 335 | 335 | 2022-03-08 |
-
-  Every changed row changes its volume, and most change the high and low. Some change the open, and one row in the three snapshots changes its close. 2022-03-08 was rewritten in two steps, six tickers first and the rest two days later. Why the source rewrites these dates is not known.
-
-  The drift report's revision section counts tickers per snapshot and lists the 20 largest changes by ticker, so a rewrite of one date reads as hundreds of separate revisions, and the dates show only in each ticker's first and last columns. The decisions rebuilt from the latest snapshot have all matched so far. The fields these rewrites touch still matter outside the close: the cost model estimates spreads from the open, high and low, and takes dollar volume for impact and size groups (`statarb.backtest.costs.build_cost_inputs`), and the open prices the fills. A rebuild from a later snapshot inherits every such date.
-- **Action:**
-  - In the revision section, add a table per snapshot of rows changed by date and field, beside the ticker list, so a whole-date rewrite shows as one line and one that reaches the close stands out.
-  - In the tolerance measurement, attribute the differences between the pinned and later snapshots to these dates where they account for them, so the stated tolerance separates whole-date rewrites from scattered revisions.
-- **Constraints:** `statarb.paper` is code the jobs run, so the change reaches the jobs' clone only at a deliberate pull, after which the frozen and reproduction checks pass as before. It changes no table, metric or log entry, only the drift report's text. The new table holds counts and dates, no prices or volumes.
 
 ### The forward run's review
 
 #### Market exposure in the drift report
 
-- **Trigger:** the next pull request that changes `statarb.paper`, or the forward run's review, whichever comes first. Sooner if the reversal run's realised correlation with the market stays above 0.5 at 30 sessions.
+- **Trigger:** the forward run's review. Sooner if the reversal run's realised correlation with the market stays above 0.5 at 30 sessions.
 - **Why:** the reversal optimiser holds the book's model beta near zero. In the frozen path's backtest, the book's market beta per dollar of gross (`beta_mean`, from each stock's trailing `beta_market` and the holdings) averaged 0.001 with a standard deviation of 0.009, and the book's fitted factor return had an annualised volatility of 0.28% against 4.7% for the whole book (`fitted_vol`, `ann_vol`). Measured on 2026-12-09 over the 14 ledger days from the first fill, the reversal book's daily net return had a correlation of 0.68 with the market ETF's open-to-open return and a realised beta of about 0.10, with a standard error near 0.03. Two days of large market moves account for part of it; without them the correlation is 0.48. Fourteen days cannot settle it, but a realised beta that size, against a model beta of about zero, would mean the trailing betas misstate the book's market risk, or that the strategy's returns depend on the market in a way the risk model does not see, as liquidity provision does in a sell-off.
 
   The momentum paths ([decision record 0010](decisions/0010-momentum-forward-run.md)) are dollar-neutral, not beta-neutral, and their backtests carry market risk: total-return momentum's model beta averaged 0.054 with a standard deviation of 0.17, and residual momentum's −0.036 with 0.11. Their live realised betas over the same days, about 0.20 and 0.05, are within that spread.
 
   The drift report compares signal, turnover, exposure, IC and P&L with the backtest, but nothing about market exposure.
-- **Action:**
-  - For each run, add to the drift report the book's model beta per day (holdings times `beta_market`, as `statarb.portfolio.run` computes it), the fitted share of the day's P&L, and the realised correlation and beta of the daily net return with the market ETF's open-to-open return. Compare each with the same statistic over the reference windows, as the report's other measures are compared.
-  - In the forward run's review, report the realised beta of each run with its standard error, and say whether the reversal book's market dependence is in the backtest or new.
-- **Constraints:** `statarb.paper` is code the jobs run, so the change reaches the jobs' clone only at a deliberate pull, after which the frozen and reproduction checks pass as before. The market ETF is already in every run's tables, so no data is added. The report gains correlations and betas, no prices or returns of the ETF.
+- **Action:** the drift report's measures are being built under [the rebuild tolerance plan](plans/rebuild-tolerance.md): each run's model beta per day, the fitted share of its P&L, and the realised correlation and beta of its daily net return with the market ETF's open-to-open return, each against the reference windows. In the forward run's review, report the realised beta of each run with its standard error, and say whether the reversal book's market dependence is in the backtest or new.
 
 #### Cash-out for names whose prices stop
 
