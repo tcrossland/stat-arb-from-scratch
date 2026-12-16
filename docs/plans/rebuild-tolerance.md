@@ -1,0 +1,79 @@
+# The rebuild tolerance, and three changes to the forward runs' checks
+
+Status: planned, 2026-12-09. Not started. Taken up from the backlog items "Tolerance for a rebuild from another snapshot", whose trigger, a daily-job snapshot four weeks past the pinned one of 2026-11-16, arrives with the snapshot of 2026-12-14, and "Revisions by date in the drift report", which that measurement triggers. It also takes the first action of "Market exposure in the drift report", whose second stays in the [backlog](../backlog.md#market-exposure-in-the-drift-report) for the forward run's review, and adds a lock that was never a backlog item.
+
+## Purpose
+
+The published results reproduce exactly only from the snapshot behind them, which is not redistributed. A reader who downloads their own gets Alpaca's later revisions, and [reproducing the results](../reproduce.md#checking-your-results) cannot yet say how far their numbers may differ. [Decision record 0003](../decisions/0003-data-sources-alpaca-and-wikipedia.md#amendment-2026-11-26-the-rebuild-tolerance-after-publication) asks for that tolerance once a snapshot four weeks later exists. This plan measures it.
+
+Three smaller changes come first, because each waits for the next pull request that changes `statarb.paper` and the measurement uses two of them:
+
+- **The reproduction checks run by hand take no lock.** The reference tables of each forward run (`reference/<snapshot>/` under `data/paper/` and `data/paper-momentum/`) are rebuilt by the run's reproduction check and, when no `COMPLETE` marker is there, by its drift report, both under the run's lock. The same check run on its own, `statarb.paper.reproduce` or `statarb.paper.momentum reproduce`, rebuilds them with no lock, and `daily.build_tables` writes to a fixed `<snapshot>.tmp`, deleting any found there. On 2026-11-30 two checks run at once left the reversal run's reference folder marked complete with one table in it. A check run by hand during a job could fail the job's own check, and the documented pull runs these checks by hand.
+- **The drift report lists revisions by ticker.** Each of the three revisions Alpaca made between 2026-11-16 and 2026-12-06 rewrote one or two whole past dates across most of the universe: 2019-08-12 and 2021-04-19 in the snapshot of 2026-11-28, and 2022-03-08 in two steps on 2026-12-03 and 2026-12-05. Every changed row changed its volume and most changed the high and low; one changed its close. The report counts tickers per snapshot and lists the 20 largest changes, so one rewritten date reads as hundreds of separate revisions. The decisions rebuilt from the latest snapshot have all matched, but the cost model reads the open, high, low and dollar volume (`statarb.backtest.costs.build_cost_inputs`), and a rebuild from a later snapshot inherits every such date. The tolerance should separate these rewrites from scattered revisions.
+- **The drift report compares nothing about market exposure,** though the reversal book's realised correlation with the market over its first 14 ledger days was higher than its model beta implies. The backlog item has the figures.
+
+## Constraints
+
+- **The forward runs are untouched.** No file that a frozen record hashes changes (`FILES` in `statarb.paper.frozen`, and `config/momentum_forward.toml`). No logged result moves: every frozen path reproduces its log entry before and after each step.
+- **Code the jobs run reaches their clone only at a deliberate pull.** Steps 1 to 3 change `statarb.paper`. They merge to `main` as usual and reach the jobs' clone once, in step 4, by the steps of `docs/daily-job.md`, after which the frozen and reproduction checks pass as before.
+- **Report text only.** Steps 2 and 3 add sections to the drift reports. They change no table, ledger column, metric or log entry. Reports already written stay as they are.
+- **No forward day is read by the measurement.** Every runner in step 6 stops at its own last date (2026-11-15 for phases 2 to 4, 2026-11-13 for phase 5), whatever the snapshot holds after it.
+- **The pinned snapshot stays pinned.** The later snapshot is named in a config overlay (`STATARB_CONFIG_OVERLAY`), never in `[source]` of `config/data.toml`.
+- **The published reports and logs are not overwritten.** The overlay also moves `[paths]` `processed`, `models` and `reports`, so the rebuild writes beside the published results and appends nothing to a committed experiment log.
+- **No data values.** The new report sections and the tolerance hold counts, dates, correlations, betas and differences in metrics: no prices, volumes or per-ticker returns, the market ETF's included.
+- **Synthetic tests only.** The first run of each new piece on real data is the logged or scheduled one, from a clean tree.
+
+## Design
+
+### The lock
+
+`statarb.paper.reproduce` and `statarb.paper.momentum reproduce` take their run's lock (`daily.locked`, on `data/paper/daily.lock` and `data/paper-momentum/daily.lock`), as the jobs and the drift reports do. A check that overlaps a job or another check exits at once with the lock's one-line message and exit code 1, having changed nothing.
+
+`daily.build_tables` writes to a temporary folder of its own beside the destination (`tempfile.mkdtemp`) in place of the fixed `<snapshot>.tmp`, so an interrupted or overlapping build can never leave a folder marked `COMPLETE` with tables missing.
+
+### Revisions by date
+
+`drift.bar_changes` already gives one row per changed bar. A pure function groups it by date and field: for each snapshot pair, the rows changed on each date, and how many of them change the open, high, low, close and volume. `report._revision_lines` writes that table per snapshot beside the ticker list, so a whole-date rewrite is one line and a revision that reaches the close stands out.
+
+Two small fixes to the same reports go in the same change: the drift chart's x-axis labels half-days, and the daily note can show a borrow of `-0`.
+
+### Market exposure
+
+For each run, three daily series join the drift measures:
+
+- **Model beta:** the book's market beta per dollar of gross, from the holdings and each stock's trailing `beta_market`, as `statarb.portfolio.run` computes `beta_mean`.
+- **Fitted share:** the share of the day's P&L that the factor model's fitted return accounts for.
+- **Realised dependence:** the correlation and the regression beta of the daily net return on the market ETF's open-to-open return, each a statistic over the run's *N* days, with the beta's standard error.
+
+Each is compared with the same statistic over every *N*-day window of the reference path, with the report's existing bands (`drift.compare`). They enter through `measures_for(strategy)`, so the momentum reports gain them too; a momentum path is dollar-neutral, not beta-neutral, and its reference windows carry that. The market ETF is already in every run's tables, so nothing is downloaded.
+
+### The tolerance measurement
+
+- **The overlay.** A committed overlay directory holding one `data.toml`: `[source]` `snapshot` and `digest` of a daily-job snapshot at least four weeks after 2026-11-16, and `[paths]` `processed`, `models` and `reports` under a folder of its own in `data/derived/`.
+- **The runs.** Every runner that accepts another snapshot, with the same code and in order: the phase 0 build, the factor build, the phase 2 sweep, the phase 3 cost run, the phase 4 portfolio run and the phase 5 development run. The holdout and choice runners stop by design and are not run. Times and memory are those of `docs/requirements.md`; the phase 5 run retrains every block.
+- **The comparison.** A pure function takes two experiment logs and returns, per metric, the differences between entries with the same `config_id`: the largest absolute difference, the entry it falls on and the count of entries that differ at all. A runner writes one report, `reports/tolerance/<later snapshot>.md`, with a table per phase. Entries are the same on both sides by construction, since a `config_id` comes from the configuration alone; an entry on one side only is an error and stops the report.
+- **Attribution.** `drift.bar_changes` between the pinned and the later snapshot, grouped by date as above, gives the dates rewritten whole and the scattered rows. The report states both counts, and checks them against the sum of the drift report's revision sections over the same span.
+- **The statement.** "Checking your results" in `docs/reproduce.md` replaces "not yet measured" with the largest difference per metric and a link to the report, which is the number's one home. It says the tolerance is one measurement over four weeks and will widen with time.
+
+## Steps
+
+1. **The lock.** Both commands take their run's lock; `build_tables` builds in a folder of its own. Tests: each command refuses while its run's lock is held, as `test_paper_daily` tests the job; a build interrupted before its marker leaves no destination folder. `docs/daily-job.md` says the checks wait for no job and refuse while one runs. Done when the fast and full suites pass.
+2. **Revisions by date,** with the two small fixes. Tests on the synthetic fixture: a whole-date rewrite is one line with its field counts; a scattered revision is one row per date; a changed close is counted as one. Done when the reversal report rendered from the synthetic fixture differs from today's only by the new table and the two fixes.
+3. **Market exposure.** Tests: a synthetic book with a known beta gives that model beta; a net return built as a multiple of the ETF's open-to-open return gives that realised beta and a correlation of 1; both momentum paths' reports hold the measures. Glossary entries for realised beta and fitted share if they are new. `docs/architecture.md` and `docs/data-model.md` where they describe the drift report. Done when the suites pass.
+4. **The pull,** the owner's: pull the jobs' clone the deliberate way after a day's jobs have finished, then run the frozen and reproduction checks one at a time. Done when the next Sunday's reports hold the new sections.
+5. **The comparison and its overlay.** The pure function, the report runner and the overlay directory, tested on two synthetic logs: identical logs give zero everywhere; one changed metric is found with its entry; an entry on one side only stops the run. A test like `tests/test_forward_holdout.py` shows each runner under the overlay stops at its own last date on tables that run past it. Done when the suites pass and nothing has been run on real data.
+6. **The run,** from a clean tree, on or after 2026-12-14 once that day's job has finished, away from the jobs' start times on weekdays: the six runners under the overlay, then the comparison. Done when the report is written and each run's log shows its last date.
+7. **The statement.** `docs/reproduce.md` as above; a row in `docs/requirements.md` for the comparison; the backlog's Now section removed; this plan's status set to done and the file moved to `archive/` with `git mv`. Done when the docs tests pass.
+
+## Out of scope
+
+- The same measurement for MarketParquet's archive, which is corrected more often and carries no version. It waits for a second snapshot of that archive.
+- Why Alpaca rewrites whole dates. The report counts them and does not explain them.
+- Any change to how the reversal book is hedged. Step 3 measures market exposure; what to do about it is the forward run's review's.
+- The review's own statement of each run's realised beta and whether the reversal book's market dependence is in the backtest. The second action of "Market exposure in the drift report" stays with the review.
+
+## Open points
+
+- Whether the overlay directory is committed under `config/`, where a reader can reuse it with their own snapshot's date and digest, or documented in `docs/reproduce.md` only.
+- Whether the comparison lives in `statarb.backtest.experiments`, beside the log's reader, or in a module of its own.
+- Whether a later snapshot's phase 0 build passes every data-quality rule unchanged. If a rule fails on revised data, that is a finding for the report, not a reason to change the rule.
