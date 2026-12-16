@@ -45,6 +45,17 @@ Deferred work, variants and open questions: anything not being built now.
   - Report both in the cross-phase summary and the forward run's review, by path and by year.
 - **Constraints:** keep them out of `summary`, whose dict is what the runners log. The daily jobs' reproduction check compares every key of a frozen path's logged metrics (`mismatches` in `statarb.paper.reproduce`), so a new key there would fail it, and every logged entry's metrics would change on a rerun. They describe a finished path and choose nothing; using either to choose between configurations makes each a trial against the deflated bar.
 
+#### A power calculation for the net-edge bar
+
+- **Trigger:** the forward run's review, when the README's headline is revised.
+- **Why:** the bar for a net edge (a t-statistic of at least 2 and a deflated Sharpe probability of at least 0.95) is a test against zero, and nothing in the repository says what edge it could have detected. By the approximation that a Sharpe ratio's standard error is 1/√years, the 2017 to 2026 sample has a standard error of about 0.32, so a net Sharpe of about 0.63 is needed for a t-statistic of 2, and a true net Sharpe of 0.3 would pass about one time in seven. That figure is not measured here: the approximation ignores overlapping holding periods and the deflation for trials, both of which would raise the standard error. The best net results so far, a Sharpe of 0.54 at t 1.69 and 0.28 at t 0.86, sit inside the range the bar could not have separated from zero. A failed bar is a failure to reject zero, not evidence that the edge is zero.
+- **Action:** two pure functions in `statarb.backtest.metrics`, on daily net returns:
+  - `minimum_detectable_sharpe(returns)`: the true net Sharpe ratio that the bar would pass half the time on a sample of this length and autocorrelation.
+  - `power(returns, sharpe)`: the probability that the bar passes at a given true Sharpe ratio.
+  - Tests on simulated series with a known Sharpe ratio and with overlapping holds. Glossary entries for both terms.
+  - Report both beside each net result in the phase reviews that apply the bar, and say in the README what size of edge the sample could not have shown.
+- **Constraints:** keep them out of `summary`, for the reason given under "Robustness and drawdown duration": a new key there would fail the daily jobs' reproduction check. A power figure describes a sample and chooses nothing; using it to choose between configurations makes it a trial against the deflated bar.
+
 #### Closes from the listing exchange's closing auctions
 
 - **Trigger:** the forward run's review, or sooner if a drift report shows a close that is not the listing exchange's closing auction price. Moved from the forward run's decision record by [decision record 0007](decisions/0007-forward-run.md): the run tests whether the live pipeline matches its backtest, which needs the closes the backtest used.
