@@ -279,6 +279,12 @@ def test_note_text_reports_the_day_in_dollars(tmp_path) -> None:
     assert "ZZZ" in text and "0123456789abcdef" in text and em_dash_breaches(text) == []
 
 
+def test_a_note_with_nothing_borrowed_shows_no_minus_zero(tmp_path) -> None:
+    daily.run_job(_job(tmp_path, _morning_after(SESSIONS[0])))              # the first day holds nothing into its fill
+    assert ledger.read_day(tmp_path / "ledger", SESSIONS[0])["borrow"].sum() == 0
+    assert "| borrow | 0 |" in (tmp_path / "notes" / f"{SESSIONS[0]:%Y-%m-%d}.md").read_text()
+
+
 def test_an_optimiser_note_shows_a_held_book(tmp_path, monkeypatch) -> None:
     from statarb.portfolio.optimiser import Optimiser
 

@@ -331,6 +331,8 @@ One symbol per quantity across the project. A phase that introduces a symbol add
 
 **Drift report.** The weekly check that the forward run behaves like its backtest: each live measure over the run's days against the same measure over every window of as many days in the frozen path over development, with the source's revisions and the run's failures.
 
+**Whole-date rewrite.** A revision by the price source that changes one past date's bars across most of the universe, rather than a few scattered bars. The drift report counts changed rows by date, so it shows as one line.
+
 ## Process
 
 **Look-ahead.** Using at time *t* any value not knowable at *t*. Tests perturb data after a cut-off and check that nothing before it changes.

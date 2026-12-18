@@ -25,9 +25,10 @@ measures its strategy has (`measures_for`).
   from what the ledger recorded.
 - **Revisions.** Every daily snapshot's bars against the snapshot before it,
   over the dates both hold, both read with today's rules so that only the
-  source's revisions show; and every ledger day's decision rebuilt from the
-  latest snapshot against the decision the ledger recorded. A difference in
-  the second is a decision the source's revisions would have changed.
+  source's revisions show, listed by ticker and counted by date; and every
+  ledger day's decision rebuilt from the latest snapshot against the decision
+  the ledger recorded. A difference in the second is a decision the source's
+  revisions would have changed.
 - **Operations.** Runs by status from `data/paper/runs.jsonl`, the runs that
   failed, refused or stopped short, failed backups, the runs' median and
   longest duration and highest peak memory, sessions due and not yet
@@ -229,35 +230,37 @@ def band_by_day(reference: pd.Series, days: int, band: tuple[float, float]) -> p
 
 # Revisions -----------------------------------------------------------------------------------------
 
+BAR_CHANGE_COLUMNS = [TICKER, DATE, *BAR_FIELDS, "price_change", "split"]
 CHANGE_COLUMNS = [TICKER, "rows", "fields", "first", "last", "max_price_change", "split"]
+COUNTED_FIELDS = (*PRICE_COLUMNS, "volume")   # the fields the changes by date count
+DATE_CHANGE_COLUMNS = [DATE, "rows", *COUNTED_FIELDS]
 
 
 def bar_changes(old: Path, new: Path, rules: Rules | None = None) -> pd.DataFrame:
-    """Each ticker whose bars in `new` differ from `old` on the dates both hold.
+    """Each bar of `new` that differs from `old`'s on the dates both hold: one row per ticker and date.
 
-    Raw snapshots are both read with today's rules, so a difference is the
-    source's revision, not a change of rule. A ticker that fails a rule in
-    either is left out; `source_failures` lists it. `split` marks a ticker with
-    a new split in `new` after `old` ends: a split-adjusted snapshot's new split
-    changes every earlier price.
+    Each of `BAR_FIELDS` is whether that field differs, and `price_change` the
+    bar's largest relative change in a price. Raw snapshots are both read with
+    today's rules, so a difference is the source's revision, not a change of
+    rule. A ticker that fails a rule in either is left out; `source_failures`
+    lists it. `split` marks a ticker with a new split in `new` after `old`
+    ends: a split-adjusted snapshot's new split changes every earlier price.
+    `changes_by_ticker` and `changes_by_date` group the rows.
     """
     a_snap, b_snap = PriceSnapshot.open(old), PriceSnapshot.open(new)
     end = pd.Timestamp(a_snap.manifest.get("end_exclusive"))
-    rows = []
+    parts = []
     for ticker in sorted(set(a_snap.tickers()) & set(b_snap.tickers())):
         try:
             a, b = a_snap.bars(ticker, rules), b_snap.bars(ticker, rules)
         except RuleError:
             continue
         both = a.merge(b, on=DATE, suffixes=("_old", "_new"))
-        changed = np.zeros(len(both), dtype=bool)
-        fields = []
+        diffs = {}
         for f in BAR_FIELDS:
             x, y = both[f"{f}_old"].to_numpy(), both[f"{f}_new"].to_numpy()
-            diff = ~((x == y) | (np.isnan(x) & np.isnan(y)))
-            if diff.any():
-                fields.append(f)
-                changed |= diff
+            diffs[f] = ~((x == y) | (np.isnan(x) & np.isnan(y)))
+        changed = np.logical_or.reduce(list(diffs.values()))
         if not changed.any():
             continue
         x = both.loc[changed, [f"{f}_old" for f in PRICE_COLUMNS]].to_numpy()
@@ -265,18 +268,47 @@ def bar_changes(old: Path, new: Path, rules: Rules | None = None) -> pd.DataFram
         with np.errstate(divide="ignore", invalid="ignore"):
             rel = np.abs(y - x) / np.abs(x)
         later = b.loc[b[DATE] >= end, "split_ratio"]
+        parts.append(
+            pd.DataFrame(
+                {
+                    TICKER: ticker,
+                    DATE: both.loc[changed, DATE].to_numpy(),
+                    **{f: diff[changed] for f, diff in diffs.items()},
+                    "price_change": np.fmax.reduce(rel, axis=1),       # ignores a missing price, NaN if all are
+                    "split": bool(((later != 1) & later.notna()).any()),
+                }
+            )
+        )
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=BAR_CHANGE_COLUMNS)
+
+
+def changes_by_ticker(bars: pd.DataFrame) -> pd.DataFrame:
+    """`bar_changes`' rows as one row per ticker: how many bars changed, in which fields and between which dates."""
+    rows = []
+    for ticker, g in bars.groupby(TICKER, sort=True):
+        price_change = g["price_change"].to_numpy(dtype="float64")
         rows.append(
             {
                 TICKER: ticker,
-                "rows": int(changed.sum()),
-                "fields": ", ".join(fields),
-                "first": both.loc[changed, DATE].min(),
-                "last": both.loc[changed, DATE].max(),
-                "max_price_change": float(np.nanmax(rel)) if np.isfinite(rel).any() else float("nan"),
-                "split": bool(((later != 1) & later.notna()).any()),
+                "rows": len(g),
+                "fields": ", ".join(f for f in BAR_FIELDS if g[f].any()),
+                "first": g[DATE].min(),
+                "last": g[DATE].max(),
+                "max_price_change": float(np.nanmax(price_change)) if np.isfinite(price_change).any() else float("nan"),
+                "split": bool(g["split"].any()),
             }
         )
     return pd.DataFrame(rows, columns=CHANGE_COLUMNS)
+
+
+def changes_by_date(bars: pd.DataFrame) -> pd.DataFrame:
+    """`bar_changes`' rows as one row per date: how many bars changed, and how many of them in each counted field.
+
+    A rewrite of a whole date is one row. A bar that changes only its cash or
+    split ratio is in `rows` and in none of the counts.
+    """
+    rows = [{DATE: date, "rows": len(g), **{f: int(g[f].sum()) for f in COUNTED_FIELDS}} for date, g in bars.groupby(DATE, sort=True)]
+    return pd.DataFrame(rows, columns=DATE_CHANGE_COLUMNS)
 
 
 def snapshot_pairs(raw_root: Path, source: str, base: str) -> list[tuple[Path, Path]]:
@@ -354,7 +386,7 @@ class Drift:
     ref_signal: pd.DataFrame
     pnl_band: pd.DataFrame
     slope_band: tuple[float, float] | None      # None for a strategy with no slope
-    bars: list[tuple[str, str, pd.DataFrame]] | None   # (old, new, changes); None where the reversal run's report has them
+    bars: list[tuple[str, str, pd.DataFrame]] | None   # (old, new, changed bars); None where the reversal run's report has them
     decisions: pd.DataFrame
     runs: dict[str, Any]
     lagging: list[pd.Timestamp]

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -217,6 +218,16 @@ def _dates(values) -> str:
     return ", ".join(f"{t:%Y-%m-%d}" for t in values) if len(values) else "none"
 
 
+def _whole_days(ax) -> None:
+    """Date ticks no closer than a day. The default labels every half day of a run a few days long."""
+    locator = mdates.AutoDateLocator()
+    locator.intervald[mdates.HOURLY] = [24]
+    formatter = mdates.AutoDateFormatter(locator)
+    formatter.scaled[1 / 24] = formatter.scaled[1]          # a day, with no hour
+    ax.xaxis.set_major_locator(locator)
+    ax.xaxis.set_major_formatter(formatter)
+
+
 def drift_chart(d: Drift, path: Path) -> None:
     """Cumulative live net return inside the backtest's band, above the daily slope inside its range."""
     days = d.live_book.index
@@ -232,6 +243,7 @@ def drift_chart(d: Drift, path: Path) -> None:
     top.set_ylabel("cumulative net return on capital, %")
     top.set_title(f"{d.run[:1].upper()}{d.run[1:]} to {d.last.date()}: net return" + ("" if bottom is None else " and calibration slope"))
     top.legend(fontsize=8, loc="upper left")
+    _whole_days(top)                                       # the lower panel shares the axis
     if bottom is None:
         fig.autofmt_xdate()
         fig.tight_layout()
@@ -326,7 +338,16 @@ def _days_table(d: Drift) -> str:
     return table(frame if d.calibrated else frame.drop(columns=["slope", "expected move sd"]))
 
 
+def _date_table(changes: list[tuple[str, pd.DataFrame]]) -> str:
+    """One row per snapshot and changed date, from (snapshot, `drift.changes_by_date`) pairs."""
+    rows = pd.concat([by_date.assign(snapshot=new) for new, by_date in changes], ignore_index=True)
+    rows = rows.assign(date=rows["date"].dt.strftime("%Y-%m-%d"))
+    return table(rows[["snapshot", *(c for c in rows.columns if c != "snapshot")]])
+
+
 def _revision_lines(d: Drift, shown: int) -> list[str]:
+    from statarb.paper.drift import changes_by_date, changes_by_ticker
+
     out = ["## Data revisions\n", "### Each snapshot against the one before\n"]
     if d.bars is None:
         out.append(
@@ -336,12 +357,13 @@ def _revision_lines(d: Drift, shown: int) -> list[str]:
     elif not d.bars:
         out.append("No daily snapshot yet besides the pinned one.\n")
     else:
+        tickers = [(old, new, changes_by_ticker(bars)) for old, new, bars in d.bars]
         rows = [
             {"snapshot": new, "against": old, "tickers changed": len(ch), "of which a new split": int(ch["split"].sum()) if len(ch) else 0}
-            for old, new, ch in d.bars
+            for old, new, ch in tickers
         ]
         out.append(table(pd.DataFrame(rows)))
-        parts = [ch.assign(snapshot=new) for _, new, ch in d.bars if len(ch)]
+        parts = [ch.assign(snapshot=new) for _, new, ch in tickers if len(ch)]
         if parts:
             changes = pd.concat(parts, ignore_index=True)
             top = changes.sort_values("max_price_change", ascending=False, na_position="last").head(shown)
@@ -362,6 +384,11 @@ def _revision_lines(d: Drift, shown: int) -> list[str]:
                     )
                 )
             )
+            out.append(
+                "\nThe rows changed on each date, and how many of them change each of the open, high, low, close and volume. A row "
+                "that changes only its cash or split ratio is in none of the five:\n"
+            )
+            out.append(_date_table([(new, changes_by_date(bars)) for _, new, bars in d.bars if len(bars)]))
         out.append("")
     out.append("### Decisions rebuilt from the latest snapshot\n")
     dc = d.decisions
