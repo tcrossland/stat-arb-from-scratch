@@ -327,7 +327,7 @@ def note_text(frame: pd.DataFrame, strategy: Strategy, snap: Snapshot, reproduce
         "| | US dollars |",
         "|---|---:|",
         f"| gross P&L, previous fill to this fill | {gross:,.0f} |",
-        f"| borrow | {-borrow:,.0f} |",
+        f"| borrow | {round(-borrow):,} |",                    # a whole number, so nothing borrowed reads 0, not -0
         f"| spread | {-costs['spread']:,.0f} |",
         f"| impact | {-costs['impact']:,.0f} |",
         f"| commission | {-costs['commission']:,.0f} |",

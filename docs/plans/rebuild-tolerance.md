@@ -1,6 +1,6 @@
 # The rebuild tolerance, and three changes to the forward runs' checks
 
-Status: in progress. Planned 2026-12-09 and revised 2026-12-18; step 1 built in pull request 56, steps 2 to 7 not started. Taken up from the backlog items "Tolerance for a rebuild from another snapshot", whose trigger, a daily-job snapshot four weeks past the pinned one of 2026-11-16, arrived with the snapshot of 2026-12-15 (the job downloads none on Sundays and Mondays, so there is no snapshot of 2026-12-14), and "Revisions by date in the drift report", which that measurement triggers. It also takes the first action of "Market exposure in the drift report", whose second stays in the [backlog](../backlog.md#market-exposure-in-the-drift-report) for the forward run's review, and adds a lock that was never a backlog item.
+Status: in progress. Planned 2026-12-09 and revised 2026-12-18; step 1 built in pull request 56, step 2 built, steps 3 to 7 not started. Taken up from the backlog items "Tolerance for a rebuild from another snapshot", whose trigger, a daily-job snapshot four weeks past the pinned one of 2026-11-16, arrived with the snapshot of 2026-12-15 (the job downloads none on Sundays and Mondays, so there is no snapshot of 2026-12-14), and "Revisions by date in the drift report", which that measurement triggers. It also takes the first action of "Market exposure in the drift report", whose second stays in the [backlog](../backlog.md#market-exposure-in-the-drift-report) for the forward run's review, and adds a lock that was never a backlog item.
 
 ## Purpose
 
@@ -33,7 +33,7 @@ Three smaller changes come first, because each waits for the next pull request t
 
 ### Revisions by date
 
-`drift.bar_changes` already gives one row per changed bar. A pure function groups it by date and field: for each snapshot pair, the rows changed on each date, and how many of them change the open, high, low, close and volume. `report._revision_lines` writes that table per snapshot beside the ticker list, so a whole-date rewrite is one line and a revision that reaches the close stands out.
+`drift.bar_changes` gives one row per changed bar, and `drift.changes_by_ticker` groups them for the ticker list. A second pure function, `drift.changes_by_date`, groups them by date and field: for each snapshot pair, the rows changed on each date, and how many of them change the open, high, low, close and volume. `report._revision_lines` writes that table per snapshot beside the ticker list, so a whole-date rewrite is one line and a revision that reaches the close stands out.
 
 Two small fixes to the same reports go in the same change: the drift chart's x-axis labels half-days, and the daily note can show a borrow of `-0`.
 

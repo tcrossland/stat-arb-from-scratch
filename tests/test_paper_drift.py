@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import numpy as np
@@ -173,12 +174,74 @@ def test_bar_changes_find_revisions_and_new_splits(tmp_path) -> None:
     pairs = drift.snapshot_pairs(raw, "synthetic", "2026-11-09")
     assert [(a.name, b.name) for a, b in pairs] == [("2026-11-09", "2026-11-10")]
     assert drift.snapshot_pairs(raw, "synthetic", "2026-11-10") == []    # nothing before the pinned snapshot counts
-    ch = drift.bar_changes(*pairs[0]).set_index("ticker")
+    bars = drift.bar_changes(*pairs[0])
+    assert list(bars["ticker"]) == ["BBB"] + ["CCC"] * 5                   # one row per changed bar
+    ch = drift.changes_by_ticker(bars).set_index("ticker")
     assert sorted(ch.index) == ["BBB", "CCC"]                              # AAA only gained a day
     assert ch.loc["BBB", "rows"] == 1 and ch.loc["BBB", "first"] == old_days[2] and not ch.loc["BBB", "split"]
     assert ch.loc["BBB", "max_price_change"] == pytest.approx(0.5 / 12)
     assert ch.loc["CCC", "rows"] == 5 and ch.loc["CCC", "split"]
     assert drift.source_failures(["2026-11-10", "2026-11-11"], raw, "synthetic") == {"2026-11-10": ["ZZZ"]}
+
+
+REVISED_DAYS = pd.bdate_range("2026-11-02", periods=5)
+
+
+def _revised(tmp_path) -> pd.DataFrame:
+    """The changed bars between two snapshots: every volume revised on one date, then a close, a high and a cash amount
+    on a date each."""
+    raw, base = tmp_path / "raw", np.array([10.0, 11.0, 12.0, 13.0, 14.0])
+    old = {t: _bars(REVISED_DAYS, base) for t in ("AAA", "BBB", "CCC")}
+    new = {t: frame.copy() for t, frame in old.items()}
+    for frame in new.values():
+        frame.loc[1, "volume"] = 2e6
+    new["AAA"].loc[2, "close"] = 12.5
+    new["BBB"].loc[3, "high"] = 13.5
+    new["CCC"].loc[4, "cash"] = 0.1
+    _snapshot(raw, "2026-11-09", old, "2026-11-09")
+    _snapshot(raw, "2026-11-10", new, "2026-11-10")
+    return drift.bar_changes(*drift.snapshot_pairs(raw, "synthetic", "2026-11-09")[0])
+
+
+def test_changes_by_date_count_the_rows_and_fields_of_each_date(tmp_path) -> None:
+    by_date = drift.changes_by_date(_revised(tmp_path))
+    assert list(by_date.columns) == ["date", "rows", "open", "high", "low", "close", "volume"]
+    assert list(by_date["date"]) == list(REVISED_DAYS[1:])                  # one row per date, scattered revisions included
+    counts = by_date.drop(columns="date").to_numpy().tolist()
+    assert counts == [
+        [3, 0, 0, 0, 0, 3],                                                 # a whole date rewritten: one row
+        [1, 0, 0, 0, 1, 0],                                                 # a changed close
+        [1, 0, 1, 0, 0, 0],
+        [1, 0, 0, 0, 0, 0],                                                 # cash alone is in none of the counts
+    ]
+    assert drift.changes_by_date(pd.DataFrame(columns=drift.BAR_CHANGE_COLUMNS)).empty
+
+
+def test_the_report_counts_each_snapshots_changes_by_date_beside_the_tickers(run, tmp_path) -> None:
+    bars = _revised(tmp_path)
+    d = dataclasses.replace(_drift(run), bars=[("2026-11-09", "2026-11-10", bars)])
+    text = write_drift_report(d, tmp_path / "drift").read_text()
+    assert "| 2026-11-10 | 2026-11-09 | 3 | 0 |" in text                     # tickers changed, as before
+    assert "| snapshot | date | rows | open | high | low | close | volume |" in text
+    assert "| 2026-11-10 | 2026-11-03 | 3 | 0 | 0 | 0 | 0 | 3 |" in text
+    assert "| 2026-11-10 | 2026-11-04 | 1 | 0 | 0 | 0 | 1 | 0 |" in text
+    assert em_dash_breaches(text) == []
+
+
+@pytest.mark.parametrize("sessions", [1, 2, 3, 4, 5, DAYS])
+def test_the_charts_dates_are_never_closer_than_a_day(run, monkeypatch, tmp_path, sessions) -> None:
+    d = _drift(run)
+    d = dataclasses.replace(d, live_book=d.live_book.iloc[:sessions], live_signal=d.live_signal.iloc[:sessions], pnl_band=d.pnl_band.iloc[:sessions])
+    labels = []
+
+    def read_labels(figure, path) -> None:
+        figure.canvas.draw()
+        labels.extend(t.get_text() for t in figure.axes[-1].get_xticklabels())
+
+    monkeypatch.setattr(report, "save_figure", read_labels)
+    report.drift_chart(d, tmp_path / "chart.png")
+    assert labels and len(set(labels)) == len(labels)
+    assert not any(" " in label for label in labels)                       # no hour of day, as in "11-16 12"
 
 
 def test_decisions_rebuilt_on_the_same_tables_match_the_ledger(run) -> None:
@@ -247,7 +310,7 @@ def _drift(run) -> drift.Drift:
         live_book=live_book, live_signal=live_signal, ref_book=ref_book, ref_signal=ref_signal,
         pnl_band=drift.band_by_day(ref_book["net"], len(days), drift.BAND),
         slope_band=tuple(np.nanpercentile(ref_signal["slope"], drift.WINDOW)),
-        bars=[("2021-03-01", "2021-03-02", pd.DataFrame(columns=drift.CHANGE_COLUMNS))],
+        bars=[("2021-03-01", "2021-03-02", pd.DataFrame(columns=drift.BAR_CHANGE_COLUMNS))],
         decisions=drift.decision_changes(frame, panels),
         runs=drift.run_summary([{"status": "done", "backup": "pushed: abc"}, {"status": "failed", "message": "boom", "as_of": "2021-03-02T11:00:00+00:00"}]),
         lagging=[], missing_returns=per_day["missing_returns"].loc[lambda s: s > 0], source_failed={"2021-03-01": ["ZZZ"]},
