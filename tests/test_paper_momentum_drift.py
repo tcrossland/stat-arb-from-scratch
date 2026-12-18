@@ -20,7 +20,7 @@ from runner_helpers import market_long, market_settings
 from statarb.backtest import experiments
 from statarb.config import OVERLAY_ENV, repo_root
 from statarb.io import write_parquet
-from statarb.paper import daily, drift, ledger, momentum
+from statarb.paper import daily, drift, ledger, momentum, reproduce
 from statarb.paper.config import TRAILING
 from statarb.paper.day import (
     backtest_path,
@@ -33,7 +33,7 @@ from statarb.paper.day import (
 from statarb.paper.frozen import FrozenConfigError
 from statarb.paper.report import write_drift_report
 from test_paper_day import META
-from test_paper_momentum import TOTAL
+from test_paper_momentum import RESIDUAL, TOTAL
 
 NY = ZoneInfo("America/New_York")
 FIRST = 200                                   # the run's first session, as a position in MARKET_CAL
@@ -96,9 +96,9 @@ def _path_drift(run, monkeypatch, now=None) -> drift.Drift:
 def test_a_momentum_strategy_is_compared_without_the_calibration(run) -> None:
     *_, strategy, _long, _reversal, _frame = run
     keys = [m.key for m in drift.measures_for(strategy)]
-    assert keys == ["turnover", "exposure", "signal_sd", "ic", "net"]
+    assert keys == ["turnover", "exposure", "signal_sd", "ic", "net", *(m.key for m in drift.EXPOSURE_MEASURES)]
     reversal = strategy_of(market_settings(), "baseline", "no-trade zone", TRAILING, 500_000)
-    assert drift.measures_for(reversal) == drift.MEASURES
+    assert drift.measures_for(reversal) == drift.MEASURES + drift.EXPOSURE_MEASURES
 
 
 def test_book_measures_from_a_momentum_ledger_equal_the_backtest(run) -> None:
@@ -121,6 +121,31 @@ def test_rebuilt_targets_match_the_ledger_and_a_revision_shows_from_its_date(run
     dc = drift.decision_changes(frame, strategy_panels(revised, last, first, strategy)).set_index("date")
     changed = dc.index[dc["target_names"] > 0]
     assert len(changed) > 0 and changed.min() > when and (dc["move_names"] == 0).all()
+
+
+@pytest.mark.parametrize("rule", [TOTAL, RESIDUAL], ids=["total-return", "residual"])
+def test_both_paths_measure_market_and_sector_exposure_from_their_first_day_with_a_book(rule) -> None:
+    settings, long = market_settings(), market_long()
+    strategy = momentum_strategy(settings, rule, 500_000)
+    first, days = MARKET_CAL[FIRST], 8
+    carry, frames = ledger.Carry.flat(()), []
+    for date in MARKET_CAL[FIRST : FIRST + days]:
+        frame, _ = ledger_day(session_inputs(long, date, first, strategy), carry, META)
+        frames.append(frame)
+        carry = ledger.carry_of(frame)
+    frame = pd.concat(frames, ignore_index=True)
+    panels = strategy_panels(long, MARKET_CAL[FIRST + days - 1], first, strategy)
+    ref = reproduce.frozen_panels(long, strategy, _entry(long, strategy))
+    got = drift.against_reference(frame, panels, ref, strategy, drift.ramp_up(panels, strategy))
+    live = got["live_exposure"]
+    booked = live["gross"] > 0
+    held_from = int(np.argmax(booked.to_numpy()))
+    assert held_from == 2 and booked.iloc[held_from:].all()               # decided at the first close, filled at the next open, held into the third session
+    assert live.loc[booked, ["model_beta", "sector_abs", "fitted", "held_return"]].notna().all().all()
+    by_key = {c.measure.key: c for c in got["comparisons"]}
+    for m in drift.EXPOSURE_MEASURES:
+        assert by_key[m.key].days == days - held_from and by_key[m.key].windows > 0 and by_key[m.key].verdict != "no data"
+    assert got["ref_exposure"]["model_beta"].notna().sum() > 100
 
 
 # Same bars as the reversal run ---------------------------------------------------------------------
@@ -148,7 +173,7 @@ def test_days_read_from_another_snapshot_or_missing_from_the_reversal_ledger_are
 def test_the_report_compares_the_path_with_its_backtest(run, monkeypatch) -> None:
     d = _path_drift(run, monkeypatch)
     by_key = {c.measure.key: c for c in d.comparisons}
-    assert list(by_key) == ["turnover", "exposure", "signal_sd", "ic", "net"]
+    assert list(by_key) == [m.key for m in drift.measures_for(run[3])]
     assert d.ramp_up == TOTAL.holding_days + 1 and by_key["turnover"].days == DAYS - TOTAL.holding_days - 1
     assert by_key["exposure"].verdict == "within"                      # the whole book is held from the day after the last slice fills
     assert by_key["net"].days == DAYS and all(c.windows > 0 for c in d.comparisons)
@@ -166,6 +191,7 @@ def test_the_report_leaves_out_the_calibration_and_points_at_the_reversal_report
     assert text.startswith(f"# Drift report: momentum forward run (total-return path) to {name}\n")
     assert "`uv run python -m statarb.paper.momentum drift`" in text and "f00dfeedf00dfeed" in text
     assert "- Turnover, signal distribution and IC:" in text and "- Gross exposure, for context:" in text
+    assert "- Market and sector exposure, for context:" in text and "the realised beta's standard error is" in text
     assert "slope" not in text.lower() and "expected move" not in text.lower()
     assert "`reports/phase-06/drift/`" in text and "Tickers the source failed" not in text
     assert f"Each of the {DAYS} ledger days was built from the snapshot the reversal ledger records" in text

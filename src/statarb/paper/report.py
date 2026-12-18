@@ -288,17 +288,43 @@ def _verdicts(d: Drift) -> list[str]:
         by_group.setdefault(c.measure.group, []).append(c)
 
     core = by_group["turnover"] + by_group["signal"] + by_group["IC"]
+    exposure = [f"- Market and sector exposure, for context: {verdict_state(by_group['exposure'], 'range')}."] if "exposure" in by_group else []
     if not d.calibrated:
         return [
             f"- Turnover, signal distribution and IC: {verdict_state(core, 'range')}.",
             f"- P&L: {verdict_state(by_group['P&L'], 'wide band')}.",
             f"- Gross exposure, for context: {verdict_state(by_group['book'], 'range')}.",
+            *exposure,
         ]
     return [
         f"- Turnover, signal distributions and IC: {verdict_state(core, 'range')}.",
         f"- P&L: {verdict_state(by_group['P&L'], 'wide band')}.",
         f"- Gross exposure and the calibration slope, for context: {verdict_state(by_group['book'] + by_group['slope'], 'range')}.",
+        *exposure,
     ]
+
+
+def _exposure_lines(d: Drift) -> list[str]:
+    """What the market and sector measures are, with the live realised beta's standard error; none for a report without them."""
+    from statarb.paper.drift import beta_error
+
+    if d.live_exposure is None or not any(c.measure.source == "exposure" for c in d.comparisons):
+        return []
+    pair = d.live_exposure[["held_return", "market"]].dropna()
+    unmatched = int(d.live_exposure["unmatched"].sum()) if "unmatched" in d.live_exposure else 0
+    missing = (
+        f" {unmatched} held {'name-day has' if unmatched == 1 else 'name-days have'} no column in the latest snapshot's tables; "
+        "they count in the gross with no beta."
+        if unmatched else ""
+    )
+    return [(
+        "\nThe market and sector measures are per dollar of gross held into each day, from every ledger day with a book. Model beta "
+        "and sector exposure are the holdings' Model A betas on their fill day; the fitted return is those exposures times the "
+        "market and sector ETFs' open-to-open returns over the day, split into its market and sector parts. The book's own return "
+        "beside it, and its correlation and realised beta with the market ETF, are before trading costs (the P&L less borrow), so "
+        "the cost of filling a book is not read as a move. Volatilities are annualised. Over the run's "
+        f"{len(pair)} days with a book, the realised beta's standard error is {num(beta_error(pair))}.{missing}\n"
+    )]
 
 
 def _comparison_table(d: Drift) -> str:
@@ -338,11 +364,26 @@ def _days_table(d: Drift) -> str:
     return table(frame if d.calibrated else frame.drop(columns=["slope", "expected move sd"]))
 
 
-def _date_table(changes: list[tuple[str, pd.DataFrame]]) -> str:
-    """One row per snapshot and changed date, from (snapshot, `drift.changes_by_date`) pairs."""
-    rows = pd.concat([by_date.assign(snapshot=new) for new, by_date in changes], ignore_index=True)
+def _date_lines(changes: list[tuple[str, pd.DataFrame]], shown: int) -> list[str]:
+    """The changed dates of each snapshot, from (snapshot, `drift.changes_by_date`) pairs, in date order.
+
+    Each snapshot shows its `shown` dates with the most rows changed, so a revision
+    of one ticker's whole history cannot fill the table; a line counts the dates
+    left out.
+    """
+    kept, left = [], []
+    for new, by_date in changes:
+        top = by_date.sort_values(["rows", "date"], ascending=[False, True], kind="stable").head(shown).sort_values("date")
+        kept.append(top.assign(snapshot=new))
+        rest = by_date.loc[~by_date.index.isin(top.index)]
+        if len(rest):
+            left.append(f"{new}: {len(rest)} more dates, {int(rest['rows'].sum())} rows in all")
+    rows = pd.concat(kept, ignore_index=True)
     rows = rows.assign(date=rows["date"].dt.strftime("%Y-%m-%d"))
-    return table(rows[["snapshot", *(c for c in rows.columns if c != "snapshot")]])
+    out = [table(rows[["snapshot", *(c for c in rows.columns if c != "snapshot")]])]
+    if left:
+        out.append("\nNot shown: " + "; ".join(left) + ".")
+    return out
 
 
 def _revision_lines(d: Drift, shown: int) -> list[str]:
@@ -386,9 +427,10 @@ def _revision_lines(d: Drift, shown: int) -> list[str]:
             )
             out.append(
                 "\nThe rows changed on each date, and how many of them change each of the open, high, low, close and volume. A row "
-                "that changes only its cash or split ratio is in none of the five:\n"
+                f"that changes only its cash or split ratio is in none of the five. Each snapshot shows at most its {shown} dates with "
+                "the most rows changed:\n"
             )
-            out.append(_date_table([(new, changes_by_date(bars)) for _, new, bars in d.bars if len(bars)]))
+            out.extend(_date_lines([(new, changes_by_date(bars)) for _, new, bars in d.bars if len(bars)], shown))
         out.append("")
     out.append("### Decisions rebuilt from the latest snapshot\n")
     dc = d.decisions
@@ -507,6 +549,7 @@ def write_drift_report(d: Drift, out_dir: Path) -> Path:
             "\nNet return in per cent of capital; turnover and exposure as fractions of capital; percentile is the share of "
             "reference windows below the live value.\n"
         ),
+        *_exposure_lines(d),
         f"![Net return{' and calibration slope' if d.calibrated else ''}]({chart})\n",
         "## Each day\n",
         _days_table(d),
