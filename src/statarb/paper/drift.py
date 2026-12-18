@@ -244,8 +244,10 @@ def bar_changes(old: Path, new: Path, rules: Rules | None = None) -> pd.DataFram
     today's rules, so a difference is the source's revision, not a change of
     rule. A ticker that fails a rule in either is left out; `source_failures`
     lists it. `split` marks a ticker with a new split in `new` after `old`
-    ends: a split-adjusted snapshot's new split changes every earlier price.
-    `changes_by_ticker` and `changes_by_date` group the rows.
+    ends. The snapshots hold raw bars, so a new split is a split ratio on its
+    ex-date and changes no earlier bar; `split` says the ticker's price basis
+    changed after `old`. `changes_by_ticker` and `changes_by_date` group the
+    rows.
     """
     a_snap, b_snap = PriceSnapshot.open(old), PriceSnapshot.open(new)
     end = pd.Timestamp(a_snap.manifest.get("end_exclusive"))

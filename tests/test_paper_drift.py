@@ -217,6 +217,19 @@ def test_changes_by_date_count_the_rows_and_fields_of_each_date(tmp_path) -> Non
     assert drift.changes_by_date(pd.DataFrame(columns=drift.BAR_CHANGE_COLUMNS)).empty
 
 
+def test_the_date_table_shows_each_snapshots_busiest_dates_and_counts_the_rest() -> None:
+    dates = pd.bdate_range("2020-01-01", periods=27)
+    rows = np.ones(27, dtype=int)
+    rows[[3, 20]] = 300                                                     # two whole-date rewrites among scattered rows
+    by_date = pd.DataFrame({"date": dates, "rows": rows, **{f: 0 for f in drift.COUNTED_FIELDS}})
+    text = "\n".join(report._date_lines([("2026-12-08", by_date)], 20))
+    shown = [line for line in text.splitlines() if line.startswith("| 2026-12-08 |")]
+    assert len(shown) == 20 and shown == sorted(shown)                      # in date order
+    assert f"| 2026-12-08 | {dates[3]:%Y-%m-%d} | 300 |" in text and f"| 2026-12-08 | {dates[20]:%Y-%m-%d} | 300 |" in text
+    assert "2026-12-08: 7 more dates, 7 rows in all" in text
+    assert "Left out" not in "\n".join(report._date_lines([("2026-12-08", by_date)], 27))
+
+
 def test_the_report_counts_each_snapshots_changes_by_date_beside_the_tickers(run, tmp_path) -> None:
     bars = _revised(tmp_path)
     d = dataclasses.replace(_drift(run), bars=[("2026-11-09", "2026-11-10", bars)])

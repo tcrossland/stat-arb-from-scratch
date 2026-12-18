@@ -338,11 +338,26 @@ def _days_table(d: Drift) -> str:
     return table(frame if d.calibrated else frame.drop(columns=["slope", "expected move sd"]))
 
 
-def _date_table(changes: list[tuple[str, pd.DataFrame]]) -> str:
-    """One row per snapshot and changed date, from (snapshot, `drift.changes_by_date`) pairs."""
-    rows = pd.concat([by_date.assign(snapshot=new) for new, by_date in changes], ignore_index=True)
+def _date_lines(changes: list[tuple[str, pd.DataFrame]], shown: int) -> list[str]:
+    """The changed dates of each snapshot, from (snapshot, `drift.changes_by_date`) pairs, in date order.
+
+    Each snapshot shows its `shown` dates with the most rows changed, so a revision
+    of one ticker's whole history cannot fill the table; a line counts the dates
+    left out.
+    """
+    kept, left = [], []
+    for new, by_date in changes:
+        top = by_date.sort_values(["rows", "date"], ascending=[False, True], kind="stable").head(shown).sort_values("date")
+        kept.append(top.assign(snapshot=new))
+        rest = by_date.loc[~by_date.index.isin(top.index)]
+        if len(rest):
+            left.append(f"{new}: {len(rest)} more dates, {int(rest['rows'].sum())} rows in all")
+    rows = pd.concat(kept, ignore_index=True)
     rows = rows.assign(date=rows["date"].dt.strftime("%Y-%m-%d"))
-    return table(rows[["snapshot", *(c for c in rows.columns if c != "snapshot")]])
+    out = [table(rows[["snapshot", *(c for c in rows.columns if c != "snapshot")]])]
+    if left:
+        out.append(f"\nLeft out, with fewer rows changed than the {shown} dates shown: " + "; ".join(left) + ".")
+    return out
 
 
 def _revision_lines(d: Drift, shown: int) -> list[str]:
@@ -386,9 +401,10 @@ def _revision_lines(d: Drift, shown: int) -> list[str]:
             )
             out.append(
                 "\nThe rows changed on each date, and how many of them change each of the open, high, low, close and volume. A row "
-                "that changes only its cash or split ratio is in none of the five:\n"
+                f"that changes only its cash or split ratio is in none of the five. Each snapshot shows at most its {shown} dates with "
+                "the most rows changed:\n"
             )
-            out.append(_date_table([(new, changes_by_date(bars)) for _, new, bars in d.bars if len(bars)]))
+            out.extend(_date_lines([(new, changes_by_date(bars)) for _, new, bars in d.bars if len(bars)], shown))
         out.append("")
     out.append("### Decisions rebuilt from the latest snapshot\n")
     dc = d.decisions

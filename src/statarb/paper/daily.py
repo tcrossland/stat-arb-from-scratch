@@ -305,6 +305,11 @@ def decision_lines(frame: pd.DataFrame, strategy: Strategy) -> list[str]:
     return out
 
 
+def _cost(x: float) -> str:
+    """A cost in whole dollars, negated as the note shows it: a whole number, so a cost of nothing reads 0, not -0."""
+    return f"{round(-x):,}"
+
+
 def note_text(frame: pd.DataFrame, strategy: Strategy, snap: Snapshot, reproduced: str, backed_up: str) -> str:
     """A short markdown note on one ledger day, in dollars of the frozen book."""
     first = frame.iloc[0]
@@ -327,10 +332,10 @@ def note_text(frame: pd.DataFrame, strategy: Strategy, snap: Snapshot, reproduce
         "| | US dollars |",
         "|---|---:|",
         f"| gross P&L, previous fill to this fill | {gross:,.0f} |",
-        f"| borrow | {round(-borrow):,} |",                    # a whole number, so nothing borrowed reads 0, not -0
-        f"| spread | {-costs['spread']:,.0f} |",
-        f"| impact | {-costs['impact']:,.0f} |",
-        f"| commission | {-costs['commission']:,.0f} |",
+        f"| borrow | {_cost(borrow)} |",
+        f"| spread | {_cost(costs['spread'])} |",
+        f"| impact | {_cost(costs['impact'])} |",
+        f"| commission | {_cost(costs['commission'])} |",
         f"| **net** | **{net:,.0f}** |",
         "",
         (f"- Book of ${book:,.0f}. Held into the fill: ${np.abs(held).sum() * book:,.0f} gross, "
