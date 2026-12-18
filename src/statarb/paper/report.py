@@ -288,17 +288,35 @@ def _verdicts(d: Drift) -> list[str]:
         by_group.setdefault(c.measure.group, []).append(c)
 
     core = by_group["turnover"] + by_group["signal"] + by_group["IC"]
+    exposure = [f"- Market and sector exposure, for context: {verdict_state(by_group['exposure'], 'range')}."] if "exposure" in by_group else []
     if not d.calibrated:
         return [
             f"- Turnover, signal distribution and IC: {verdict_state(core, 'range')}.",
             f"- P&L: {verdict_state(by_group['P&L'], 'wide band')}.",
             f"- Gross exposure, for context: {verdict_state(by_group['book'], 'range')}.",
+            *exposure,
         ]
     return [
         f"- Turnover, signal distributions and IC: {verdict_state(core, 'range')}.",
         f"- P&L: {verdict_state(by_group['P&L'], 'wide band')}.",
         f"- Gross exposure and the calibration slope, for context: {verdict_state(by_group['book'] + by_group['slope'], 'range')}.",
+        *exposure,
     ]
+
+
+def _exposure_lines(d: Drift) -> list[str]:
+    """What the market and sector measures are, with the live realised beta's standard error; none for a report without them."""
+    from statarb.paper.drift import beta_error
+
+    if d.live_exposure is None or not any(c.measure.source == "exposure" for c in d.comparisons):
+        return []
+    pair = d.live_exposure[["net_gross", "market"]].dropna()
+    return [(
+        "\nThe market and sector measures are per dollar of gross held into each day, from every ledger day with a book. Model beta "
+        "and sector exposure are the holdings' Model A betas on their fill day; the fitted return is those exposures times the "
+        "market and sector ETFs' open-to-open returns over the day, split into its market and sector parts; volatilities are "
+        f"annualised. Over the run's {len(pair)} days with a book, the realised beta's standard error is {num(beta_error(pair))}.\n"
+    )]
 
 
 def _comparison_table(d: Drift) -> str:
@@ -523,6 +541,7 @@ def write_drift_report(d: Drift, out_dir: Path) -> Path:
             "\nNet return in per cent of capital; turnover and exposure as fractions of capital; percentile is the share of "
             "reference windows below the live value.\n"
         ),
+        *_exposure_lines(d),
         f"![Net return{' and calibration slope' if d.calibrated else ''}]({chart})\n",
         "## Each day\n",
         _days_table(d),

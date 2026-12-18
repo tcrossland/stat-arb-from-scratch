@@ -18,6 +18,7 @@ from statarb.paper import drift, ledger, report
 from statarb.paper.config import TRAILING
 from statarb.paper.day import (
     backtest_path,
+    backtest_result,
     ledger_day,
     session_inputs,
     strategy_of,
@@ -136,6 +137,100 @@ def test_turnover_and_exposure_leave_out_the_ramp_up() -> None:
     assert out["negative"].live == 0.0
     with_ramp = {c.measure.key: c for c in drift.comparisons(live_book, live_signal, ref_book, ref_signal, ramp_up=0)}
     assert with_ramp["turnover"].verdict == "above"
+
+
+# Market and sector exposure ------------------------------------------------------------------------
+
+DAY2 = pd.bdate_range("2026-11-16", periods=2)
+BETA_MARKET = np.array([[1.2, 0.8, 1.0, 0.5]] * 2)
+BETA_SECTOR = np.array([[0.5, 1.0, 2.0, np.nan]] * 2)
+ETF_INDEX = np.array([[0, 0, 1, -1]] * 2)                  # two names in the first sector ETF, one in the second, one in none
+
+
+def _two_days(held_day: np.ndarray, etf_returns=((0.0, 0.0), (0.03, -0.02)), market=(0.0, 0.01), net=(0.0, 0.002)) -> pd.DataFrame:
+    """A flat first day, then `held_day`."""
+    held = np.vstack([np.zeros(4), held_day])
+    return drift.exposure_measures(DAY2, held, BETA_MARKET, BETA_SECTOR, ETF_INDEX, np.array(etf_returns), np.array(market), np.array(net))
+
+
+def test_a_book_with_known_betas_gives_its_model_beta_and_sector_exposure_per_dollar_of_gross() -> None:
+    book = np.array([0.3, -0.2, 0.1, -0.4])                # gross 1: beta 0.36 - 0.16 + 0.1 - 0.2; sectors -0.05 and 0.2
+    one, two = _two_days(book), _two_days(2 * book)
+    assert one.iloc[0, 1:-1].isna().all() and one["gross"].iloc[0] == 0      # a day held flat has no exposure
+    day = one.iloc[1]
+    assert day["model_beta"] == pytest.approx(0.10) and day["sector_abs"] == pytest.approx(0.25) and day["sector_max"] == pytest.approx(0.2)
+    pd.testing.assert_frame_equal(two.drop(columns=["gross", "net_gross"]), one.drop(columns=["gross", "net_gross"]))  # per dollar of gross
+    assert two["gross"].iloc[1] == 2.0 and two["net_gross"].iloc[1] == pytest.approx(0.001)
+
+
+def test_the_fitted_return_splits_into_its_market_and_sector_parts() -> None:
+    day = _two_days(np.array([0.3, -0.2, 0.1, -0.4])).iloc[1]
+    assert day["fitted_market"] == pytest.approx(0.10 * 0.01)                 # model beta times the market
+    assert day["fitted_sector"] == pytest.approx(-0.05 * 0.02 + 0.2 * -0.03)   # each exposure times its ETF less the market
+    assert day["fitted"] == pytest.approx(day["fitted_market"] + day["fitted_sector"])
+    rng = np.random.default_rng(4)                                             # and name by name, as Model A fits each return
+    held, etf, mkt = rng.normal(0, 0.1, (30, 4)), rng.normal(0, 0.01, (30, 2)), rng.normal(0, 0.01, 30)
+    bm, bs, k = np.tile(BETA_MARKET[0], (30, 1)), np.tile(BETA_SECTOR[0], (30, 1)), np.tile(ETF_INDEX[0], (30, 1))
+    got = drift.exposure_measures(pd.bdate_range("2026-01-01", periods=30), held, bm, bs, k, etf, mkt, np.zeros(30))
+    factor = np.where(k >= 0, etf[np.arange(30)[:, None], np.maximum(k, 0)], 0.0) - np.where(k >= 0, mkt[:, None], 0.0)
+    fitted = (held * (bm * mkt[:, None] + np.nan_to_num(bs) * factor)).sum(axis=1) / np.abs(held).sum(axis=1)
+    np.testing.assert_allclose(got["fitted"], fitted, rtol=1e-12)
+
+
+def test_a_net_return_proportional_to_the_market_gives_that_beta_per_dollar_of_gross() -> None:
+    rng = np.random.default_rng(5)
+    days = pd.bdate_range("2026-01-01", periods=40)
+    market, gross = rng.normal(0, 0.01, 40), np.linspace(0.05, 1.0, 40)       # a book filling from almost flat
+    held = np.zeros((40, 4))
+    held[:, 0] = gross
+    frame = drift.exposure_measures(days, held, np.tile(BETA_MARKET[0], (40, 1)), np.tile(BETA_SECTOR[0], (40, 1)),
+                                    np.tile(ETF_INDEX[0], (40, 1)), np.zeros((40, 2)), market, 0.3 * market * gross)
+    pair = frame[["net_gross", "market"]]
+    assert drift.statistic(pair, "beta") == pytest.approx(0.3) and drift.statistic(pair, "correlation") == pytest.approx(1.0)
+    assert drift.beta_error(pair) == pytest.approx(0.0, abs=1e-12)
+    per_capital = pd.DataFrame({"net": 0.3 * market * gross, "market": market})
+    assert drift.statistic(per_capital, "beta") < 0.25                         # per dollar of capital, the filling book reads smaller
+    np.testing.assert_allclose(drift.windows(pair, 10, "beta"), 0.3)
+    np.testing.assert_allclose(drift.windows(pair, 10, "correlation"), 1.0)
+
+
+def test_the_paired_and_volatility_statistics_match_their_windows_and_the_beta_has_its_error() -> None:
+    rng = np.random.default_rng(6)
+    x = rng.normal(0, 0.01, 200)
+    frame = pd.DataFrame({"y": 0.5 * x + rng.normal(0, 0.01, 200), "x": x})
+    for stat in ("beta", "correlation", "volatility"):
+        values = frame if stat in drift.PAIRED else frame["y"]
+        w = drift.windows(values, 30, stat)
+        assert len(w) == 171 and w[0] == pytest.approx(drift.statistic(values.iloc[:30], stat))
+    assert drift.statistic(frame["y"], "volatility") == pytest.approx(frame["y"].std() * np.sqrt(252))
+    design = np.column_stack([np.ones(200), x])
+    coef, rss, *_ = np.linalg.lstsq(design, frame["y"].to_numpy(), rcond=None)
+    se = np.sqrt(rss[0] / 198 * np.linalg.inv(design.T @ design)[1, 1])
+    assert drift.statistic(frame, "beta") == pytest.approx(coef[1]) and drift.beta_error(frame) == pytest.approx(se)
+    gappy = frame.copy()
+    gappy.loc[5, "x"] = np.nan                                                # a day without the market's return is not a day
+    assert len(drift.windows(gappy, 30, "beta")) == 170
+
+
+def test_the_ledgers_exposures_equal_the_backtests_and_an_etf_counts_as_model_a_defines_it(run) -> None:
+    long, strategy, first, last, frame = run
+    panels = strategy_panels(long, last, first, strategy)
+    live_book = drift.book_measures(frame)
+    live = drift.live_exposures(frame, panels, live_book["net"])
+    result = backtest_result(panels, strategy)
+    at = panels.dates.get_indexer(live.index)
+    held = np.vstack([np.zeros((1, result.holdings.shape[1])), result.holdings[:-1]])[at]
+    path = drift.held_exposures(panels.plab, at, held, live_book["net"].to_numpy())
+    pd.testing.assert_frame_equal(live, path, rtol=1e-12, atol=1e-15)
+    assert (live["model_beta"].notna() == (live["gross"] > 0)).all() and (live["gross"] > 0).sum() > DAYS // 2   # every day with a book
+    tables, grid = panels.plab.lab.tables, panels.plab.lab.grids.open
+    col = {t: j for j, t in enumerate(grid.tickers)}
+    etf = tables.hedges[0]
+    only = np.zeros((len(at), len(grid.tickers)))
+    only[:, col[tables.market]], only[:, col[etf]] = 1.0, -1.0           # long the market ETF, short a sector ETF
+    e = drift.held_exposures(panels.plab, at, only, np.zeros(len(at)))
+    assert (e["model_beta"] == 0).all() and np.allclose(e["sector_abs"], 0.5) and np.allclose(e["sector_max"], 0.5)
+    np.testing.assert_allclose(e["fitted"], (grid.returns[at, col[tables.market]] - grid.returns[at, col[etf]]) / 2, rtol=1e-12)
 
 
 # Revisions -----------------------------------------------------------------------------------------

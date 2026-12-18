@@ -333,6 +333,14 @@ One symbol per quantity across the project. A phase that introduces a symbol add
 
 **Whole-date rewrite.** A revision by the price source that changes one past date's bars across most of the universe, rather than a few scattered bars. The drift report counts changed rows by date, so it shows as one line.
 
+**Model beta.** In the drift report, the book's market beta per dollar of gross: the holdings carried into a day times their Model A market betas on the day they were filled, summed, over the gross held. A dollar-neutral book can carry a model beta; a beta-neutral one has none.
+
+**Sector exposure.** In the drift report, the book's exposure to each of Model A's sector factors per dollar of gross: the holdings times their sector betas, summed by sector ETF. The report compares the sum of the absolute exposures and the largest. A sector factor is the ETF's return less the market ETF's, so a sector exposure carries market risk too wherever the ETF's own beta to the market is not 1.
+
+**Fitted volatility.** The annualised volatility of the part of the book's daily return its model beta and sector exposures explain, split into a market part and a sector part, beside the volatility of its net return. In the drift report all are per dollar of gross; phase 4 logs the same statistic per dollar of capital as `fitted_vol`.
+
+**Realised beta.** The regression slope of the book's daily net return per dollar of gross on the market ETF's open-to-open return over the same day, a statistic over the run's days, reported with its standard error and the correlation of the two. Unlike the model beta it measures what the book did, not what the factor model says it holds.
+
 ## Process
 
 **Look-ahead.** Using at time *t* any value not knowable at *t*. Tests perturb data after a cut-off and check that nothing before it changes.

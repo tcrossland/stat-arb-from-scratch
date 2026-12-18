@@ -23,6 +23,14 @@ measures its strategy has (`measures_for`).
   panels rebuilt on the latest daily snapshot's tables, the same code the
   reference uses; the decision check below shows where those panels differ
   from what the ledger recorded.
+- **Market and sector exposure.** Per dollar of gross held into each day, so
+  a book still filling reads as the book it holds, and with no ramp-up: the
+  model beta and sector exposure of the holdings (Model A's betas on their
+  fill day), the volatility of the return those exposures explain, split into
+  market and sector parts, beside the net return's own, and the correlation
+  and regression beta of the net return on the market ETF's open-to-open
+  return (`exposure_measures`). The reference path's books are measured the
+  same way.
 - **Revisions.** Every daily snapshot's bars against the snapshot before it,
   over the dates both hold, both read with today's rules so that only the
   source's revisions show, listed by ticker and counted by date; and every
@@ -48,6 +56,7 @@ import argparse
 import datetime as dt
 import itertools
 import json
+import math
 import sys
 import warnings
 from dataclasses import dataclass
@@ -58,6 +67,7 @@ import numpy as np
 import pandas as pd
 
 from statarb.backtest import experiments
+from statarb.backtest.engine import TRADING_DAYS
 from statarb.config import load_config, raw_store, repo_root, resolve_path
 from statarb.data import cache
 from statarb.data.alpaca import RuleError, Rules
@@ -65,11 +75,11 @@ from statarb.data.build import price_rules
 from statarb.data.schema import DATE, PRICE_COLUMNS, TICKER
 from statarb.data.snapshot import PriceSnapshot
 from statarb.models.ic import daily_rank_ic
-from statarb.models.run import rule_variant
+from statarb.models.run import PortfolioLab, path_outcome, rule_variant
 from statarb.paper import daily, frozen, ledger, reproduce
 from statarb.paper import sessions as sessions_
 from statarb.paper.config import load_paper_config
-from statarb.paper.day import Panels, Strategy, backtest_path, strategy_panels
+from statarb.paper.day import Panels, Strategy, backtest_result, strategy_panels
 
 WINDOW = (5.0, 95.0)                      # percentiles of the reference windows: within range
 BAND = (1.0, 99.0)                        # the wide band for P&L
@@ -135,11 +145,16 @@ def panel_measures(p: Panels) -> pd.DataFrame:
 class Measure:
     key: str
     label: str
-    source: str                   # "book" (ledger) or "signal" (panels)
-    stat: str                     # "mean" or "sum" over the days
+    source: str                   # "book" (ledger), "signal" (panels) or "exposure" (`exposure_measures`)
+    stat: str                     # over the days: "mean", "sum", "volatility", or with the market's return "correlation" or "beta"
     band: tuple[float, float]
     ramp_up: bool                 # leave out the run's first holding_days sessions
     group: str                    # what the acceptance criterion it answers to calls it
+    column: str = ""              # the daily series it reads, where that is not `key`
+
+    @property
+    def series(self) -> str:
+        return self.column or self.key
 
 
 MEASURES: tuple[Measure, ...] = (
@@ -154,12 +169,31 @@ MEASURES: tuple[Measure, ...] = (
 )
 
 
+# Market and sector exposure, every one per dollar of gross held and with no ramp-up (`exposure_measures`).
+EXPOSURE_MEASURES: tuple[Measure, ...] = (
+    Measure("model_beta", "model beta, per dollar of gross", "exposure", "mean", WINDOW, False, "exposure"),
+    Measure("sector_abs", "sector exposure, sum of absolute values per dollar of gross", "exposure", "mean", WINDOW, False, "exposure"),
+    Measure("sector_max", "largest absolute sector exposure, per dollar of gross", "exposure", "mean", WINDOW, False, "exposure"),
+    Measure("fitted_vol", "fitted return, volatility per dollar of gross", "exposure", "volatility", WINDOW, False, "exposure", "fitted"),
+    Measure("fitted_market_vol", "fitted return's market part, volatility per dollar of gross", "exposure", "volatility", WINDOW, False,
+            "exposure", "fitted_market"),
+    Measure("fitted_sector_vol", "fitted return's sector part, volatility per dollar of gross", "exposure", "volatility", WINDOW, False,
+            "exposure", "fitted_sector"),
+    Measure("net_vol", "net return, volatility per dollar of gross", "exposure", "volatility", WINDOW, False, "exposure", "net_gross"),
+    Measure("correlation", "correlation of the net return with the market ETF's", "exposure", "correlation", WINDOW, False, "exposure",
+            "net_gross"),
+    Measure("realised_beta", "realised beta of the net return per dollar of gross on the market ETF's", "exposure", "beta", WINDOW, False,
+            "exposure", "net_gross"),
+)
+
 CALIBRATED = ("forecast_sd", "slope", "negative")   # what a strategy with no calibration, as momentum's, has none of
+PAIRED = ("correlation", "beta")                    # statistics of a series with the market ETF's return
 
 
 def measures_for(strategy: Strategy) -> tuple[Measure, ...]:
     """Every measure for a calibrated strategy; a momentum strategy's days have no expected move and no slope."""
-    return MEASURES if strategy.momentum is None else tuple(m for m in MEASURES if m.key not in CALIBRATED)
+    core = MEASURES if strategy.momentum is None else tuple(m for m in MEASURES if m.key not in CALIBRATED)
+    return core + EXPOSURE_MEASURES
 
 
 @dataclass(frozen=True)
@@ -183,19 +217,62 @@ class Comparison:
         return "within"
 
 
-def windows(reference: pd.Series, n: int, stat: str) -> np.ndarray:
-    """The statistic over every n-day window of the reference's days that have a value."""
+def statistic(values: pd.Series | pd.DataFrame, stat: str) -> float:
+    """`stat` over days that all have a value: a series, or for a paired statistic a frame of the series and the market's return.
+
+    A volatility is annualised; a beta is the regression slope of the series on
+    the market's return.
+    """
+    if stat == "sum":
+        return float(values.sum())
+    if stat == "mean":
+        return float(values.mean())
+    if stat == "volatility":
+        return float(values.std(ddof=1) * math.sqrt(TRADING_DAYS))
+    y, x = values.iloc[:, 0], values.iloc[:, 1]
+    if stat == "correlation":
+        return float(y.corr(x))
+    if stat == "beta":
+        return float(y.cov(x) / x.var(ddof=1))
+    raise ValueError(f"unknown statistic {stat!r}")
+
+
+def windows(reference: pd.Series | pd.DataFrame, n: int, stat: str) -> np.ndarray:
+    """The statistic over every n-day window of the reference's days that have a value, as `statistic` computes it."""
     values = reference.dropna()
     if n <= 0 or len(values) < n:
         return np.array([])
-    rolled = values.rolling(n)
-    return (rolled.sum() if stat == "sum" else rolled.mean()).dropna().to_numpy()
+    if stat in PAIRED:
+        y, x = values.iloc[:, 0], values.iloc[:, 1]
+        rolled = y.rolling(n).corr(x) if stat == "correlation" else y.rolling(n).cov(x) / x.rolling(n).var(ddof=1)
+    elif stat == "volatility":
+        rolled = values.rolling(n).std(ddof=1) * math.sqrt(TRADING_DAYS)
+    else:
+        rolled = values.rolling(n).sum() if stat == "sum" else values.rolling(n).mean()
+    w = rolled.to_numpy(dtype="float64")
+    return w[np.isfinite(w)]
 
 
-def compare(measure: Measure, live: pd.Series, reference: pd.Series) -> Comparison:
+def beta_error(values: pd.DataFrame) -> float:
+    """The standard error of `statistic(values, "beta")`, the slope of an ordinary least-squares fit with an intercept."""
+    v = values.dropna()
+    n = len(v)
+    if n < 3:
+        return float("nan")
+    y, x = v.iloc[:, 0].to_numpy(), v.iloc[:, 1].to_numpy()
+    dx = x - x.mean()
+    sxx = float(dx @ dx)
+    if sxx == 0:
+        return float("nan")
+    slope = float(dx @ (y - y.mean())) / sxx
+    resid = y - y.mean() - slope * dx
+    return math.sqrt(float(resid @ resid) / (n - 2) / sxx)
+
+
+def compare(measure: Measure, live: pd.Series | pd.DataFrame, reference: pd.Series | pd.DataFrame) -> Comparison:
     values = live.dropna()
     n = len(values)
-    live_stat = float(values.sum() if measure.stat == "sum" else values.mean()) if n else float("nan")
+    live_stat = statistic(values, measure.stat) if n else float("nan")
     w = windows(reference, n, measure.stat)
     if len(w) == 0:
         return Comparison(measure, live_stat, n, float("nan"), float("nan"), float("nan"), 0)
@@ -209,12 +286,19 @@ def with_negative(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def comparisons(live_book: pd.DataFrame, live_signal: pd.DataFrame, ref_book: pd.DataFrame, ref_signal: pd.DataFrame, ramp_up: int,
-                measures: tuple[Measure, ...] = MEASURES) -> list[Comparison]:
-    live_signal, ref_signal = with_negative(live_signal), with_negative(ref_signal)
+                measures: tuple[Measure, ...] = MEASURES, live_exposure: pd.DataFrame | None = None,
+                ref_exposure: pd.DataFrame | None = None) -> list[Comparison]:
+    """Each measure's live statistic against the reference's windows; an exposure measure needs both exposure frames."""
+    frames = {
+        "book": (live_book, ref_book),
+        "signal": (with_negative(live_signal), with_negative(ref_signal)),
+        "exposure": (live_exposure, ref_exposure),
+    }
     out = []
     for m in measures:
-        live = (live_book if m.source == "book" else live_signal)[m.key]
-        ref = (ref_book if m.source == "book" else ref_signal)[m.key]
+        live_frame, ref_frame = frames[m.source]
+        columns = [m.series, "market"] if m.stat in PAIRED else m.series
+        live, ref = live_frame[columns], ref_frame[columns]
         out.append(compare(m, live.iloc[ramp_up:] if m.ramp_up else live, ref))
     return out
 
@@ -226,6 +310,96 @@ def band_by_day(reference: pd.Series, days: int, band: tuple[float, float]) -> p
         w = windows(reference, k, "sum")
         rows.append(np.percentile(w, band) if len(w) else [np.nan, np.nan])
     return pd.DataFrame(rows, columns=["low", "high"], index=range(1, days + 1))
+
+
+# Market and sector exposure -----------------------------------------------------------------------
+
+
+def exposure_measures(dates: pd.DatetimeIndex, held: np.ndarray, beta_market: np.ndarray, beta_sector: np.ndarray, etf_index: np.ndarray,
+                      etf_returns: np.ndarray, market: np.ndarray, net: np.ndarray) -> pd.DataFrame:
+    """Per day, per dollar of gross held into it: the book's Model A exposures, the return they earn and its net return.
+
+    `held` (days x names) is the book carried into each day, per unit of
+    capital. `beta_market`, `beta_sector` and `etf_index` (days x names) are
+    each name's Model A betas and sector ETF, a column of `etf_returns` or -1
+    for none, as they stood when the book was filled. `etf_returns` (days x
+    sector ETFs) and `market` (days) are the ETFs' returns over each day, and
+    `net` (days) the book's net return per unit of capital.
+
+    - `model_beta`: the holdings times their market betas. A missing beta counts
+      as zero, as phase 4 counts it (`statarb.portfolio.run.exposures`).
+    - `sector_abs` and `sector_max`: the book's exposure to each sector factor,
+      the holdings times their sector betas summed by ETF; the sum of the
+      absolute values and the largest.
+    - `fitted_market`, `fitted_sector` and `fitted`: the model beta times the
+      market's return, each sector exposure times its ETF's return less the
+      market's, and their sum.
+    - `net_gross`: the net return. `gross` and `market` are as given.
+
+    Every measure but `gross` and `market` is NaN on a day held flat.
+    """
+    held = np.asarray(held, dtype="float64")
+    gross = np.abs(held).sum(axis=1)
+    per = np.divide(1.0, gross, out=np.full(len(gross), np.nan), where=gross > 0)
+    beta = np.nansum(held * beta_market, axis=1)
+    loading = np.nan_to_num(held * beta_sector)
+    k = etf_returns.shape[1]
+    sectors = np.stack([np.where(etf_index == j, loading, 0.0).sum(axis=1) for j in range(k)], axis=1) if k else np.zeros((len(held), 0))
+    factor = etf_returns - market[:, None]
+    fitted_market = beta * market
+    fitted_sector = np.where(sectors != 0, sectors * factor, 0.0).sum(axis=1)    # an ETF with no return matters only where held
+    size = np.abs(sectors)
+    return pd.DataFrame(
+        {
+            "gross": gross,
+            "model_beta": beta * per,
+            "sector_abs": size.sum(axis=1) * per,
+            "sector_max": (size.max(axis=1) if k else np.zeros(len(held))) * per,
+            "fitted_market": fitted_market * per,
+            "fitted_sector": fitted_sector * per,
+            "fitted": (fitted_market + fitted_sector) * per,
+            "net_gross": np.asarray(net, dtype="float64") * per,
+            "market": market,
+        },
+        index=dates,
+    )
+
+
+def held_exposures(plab: PortfolioLab, positions: np.ndarray, held: np.ndarray, net: np.ndarray) -> pd.DataFrame:
+    """`exposure_measures` for books held into the lab's dates at `positions`: `held` (days x grid tickers), `net` per unit of capital.
+
+    A book held into a grid time was filled at the grid time before, and its
+    names' betas are that date's row, from a window that ends the day before.
+    The returns are the grid's: open to open on the open grid both runs fill on.
+    A sector ETF held has a market beta of 1 and an exposure of 1 to its own
+    sector factor, the market ETF a market beta of 1, as Model A defines the
+    factors.
+    """
+    tables = plab.lab.tables
+    grid = getattr(plab.lab.grids, plab.kind)
+    col = {t: j for j, t in enumerate(grid.tickers)}
+    etfs = tables.hedges[:-1]
+    order = [col[t] for t in (*tables.stocks, *etfs, tables.market)]
+    positions = np.asarray(positions)
+    filled = np.maximum(positions - 1, 0)       # a book held into the first date is flat
+    days, e = len(positions), len(etfs)
+    beta_market = np.hstack([tables.beta_market.to_numpy()[filled], np.ones((days, e + 1))])
+    beta_sector = np.hstack([plab.beta_sector[filled], np.ones((days, e)), np.full((days, 1), np.nan)])
+    etf_index = np.hstack([plab.etf_index[filled], np.tile(np.arange(e), (days, 1)), np.full((days, 1), -1)])
+    returns = grid.returns[positions]
+    return exposure_measures(tables.dates[positions], np.asarray(held)[:, order], beta_market, beta_sector, etf_index,
+                             returns[:, [col[t] for t in etfs]], returns[:, col[tables.market]], net)
+
+
+def live_exposures(frame: pd.DataFrame, panels: Panels, net: pd.Series) -> pd.DataFrame:
+    """`held_exposures` of a ledger's books on the panels' tables, with the ledger's net return per unit of capital."""
+    days = pd.DatetimeIndex(sorted(frame[DATE].unique()))
+    tickers = getattr(panels.plab.lab.grids, panels.plab.kind).tickers
+    held = frame.pivot(index=DATE, columns=TICKER, values="held").reindex(index=days, columns=list(tickers)).fillna(0.0)
+    positions = panels.dates.get_indexer(days)
+    if (positions < 0).any():
+        raise ValueError(f"ledger days missing from the tables: {list(days[positions < 0].date)}")
+    return held_exposures(panels.plab, positions, held.to_numpy(), net.reindex(days).to_numpy())
 
 
 # Revisions -----------------------------------------------------------------------------------------
@@ -401,6 +575,8 @@ class Drift:
     run: str = "forward run"                    # what the heading calls the run
     command: str = "uv run python -m statarb.paper.drift"
     snapshots_apart: pd.DataFrame | None = None   # momentum: ledger days not read from the reversal ledger's snapshot
+    live_exposure: pd.DataFrame | None = None     # `exposure_measures` of the ledger's books, and of the reference path's
+    ref_exposure: pd.DataFrame | None = None
 
     @property
     def calibrated(self) -> bool:
@@ -426,17 +602,24 @@ def against_reference(frame: pd.DataFrame, panels: Panels, ref: Panels, strategy
     """The `Drift` fields that compare a ledger and its rebuilt panels with the reference path's panels."""
     days = sorted(frame[DATE].unique())
     ref_signal = panel_measures(ref).iloc[ref.start :]
-    ref_book = backtest_path(ref, strategy).daily[["turnover", "exposure", "net"]]
+    result = backtest_result(ref, strategy)           # once: the optimiser's path takes minutes
+    ref_book = path_outcome(ref.plab, strategy.forecast, strategy.rule, strategy.kappa, strategy.book_size, result).daily[["turnover", "exposure", "net"]]
+    prev = np.vstack([np.zeros((1, result.holdings.shape[1])), result.holdings[:-1]])
+    at = ref.dates.get_indexer(ref_book.index)
+    ref_exposure = held_exposures(ref.plab, at, prev[at], ref_book["net"].to_numpy())
     live_signal = panel_measures(panels).loc[days]
     live_book = book_measures(frame)
+    live_exposure = live_exposures(frame, panels, live_book["net"])
     dates = ref.dates
     return {
         "reference_span": (dates[ref.start], dates[-1]),
-        "comparisons": comparisons(live_book, live_signal, ref_book, ref_signal, ramp_up, measures_for(strategy)),
+        "comparisons": comparisons(live_book, live_signal, ref_book, ref_signal, ramp_up, measures_for(strategy), live_exposure, ref_exposure),
         "live_book": live_book,
         "live_signal": live_signal,
         "ref_book": ref_book,
         "ref_signal": ref_signal,
+        "live_exposure": live_exposure,
+        "ref_exposure": ref_exposure,
         "pnl_band": band_by_day(ref_book["net"], len(days), BAND),
         "decisions": decision_changes(frame, panels),
     }
