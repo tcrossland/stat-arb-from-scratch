@@ -56,6 +56,7 @@ import os
 import resource
 import shutil
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -390,6 +391,42 @@ def download_snapshot(root: Path, day: dt.date) -> Path:
     return download_prices(source, raw_root, sorted(set(tickers)), cfg["dates"]["start"], day, d["pause_seconds"], d["retries"], pin_hint=False)
 
 
+def write_whole(out_dir: Path, marker: str, write: Callable[[Path], None]) -> None:
+    """Fill `out_dir` with `write`, whole or not at all, and mark it `COMPLETE` with `marker`.
+
+    `write` fills a temporary folder of this build's own beside `out_dir`, so
+    two builds never share one. The folder is marked and then renamed into
+    place; a folder already there is first renamed aside, so `out_dir` is at
+    every moment the old folder, the new one or absent, and never a folder
+    marked complete with tables missing. The temporary names start with a dot,
+    so a sort of the snapshots never takes one for the latest.
+
+    A build that raises, an interrupt from the keyboard included, removes its
+    temporary folders and leaves `out_dir` as it was: a folder renamed aside
+    is renamed back if the new one did not take its place. A process killed
+    outright (SIGTERM, SIGKILL) runs none of this. It can leave a temporary
+    folder beside `out_dir`, and `out_dir` absent if it was killed between the
+    two renames; every caller builds an absent folder again.
+    """
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.", suffix=".tmp", dir=out_dir.parent))
+    aside = tmp.with_name(tmp.name + ".old")
+    try:
+        write(tmp)
+        (tmp / COMPLETE).write_text(marker + "\n")
+        try:
+            os.rename(out_dir, aside)
+        except FileNotFoundError:
+            pass
+        os.rename(tmp, out_dir)
+    finally:
+        if aside.exists() and not out_dir.exists():    # the new folder never took its place: put the old one back
+            os.rename(aside, out_dir)
+        for left in (tmp, aside):
+            if left.exists():
+                shutil.rmtree(left)
+
+
 def build_tables(root: Path, snapshot: str, digest: str, out_dir: Path) -> None:
     """Phase 0 tables and Model A residuals from one price snapshot, into `out_dir`, written whole or not at all."""
     from statarb.data.build import build, price_rules
@@ -403,22 +440,19 @@ def build_tables(root: Path, snapshot: str, digest: str, out_dir: Path) -> None:
         raw_store(cfg["paths"]["raw"], root), cfg, load_config("universe", root), load_config("sector_changes", root).get("change", []),
         WikipediaConstituents(), name, load_config("listing_starts", root).get("start", []), price_rules(name, root),
     )
-    tmp = out_dir.with_name(out_dir.name + ".tmp")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    for table, key in (("candidates", [TICKER]), ("prices", [DATE, TICKER]), ("actions", [DATE, TICKER]), ("returns", [DATE, TICKER]),
-                       ("universe", [DATE, TICKER]), ("sectors", [TICKER, "valid_from"])):
-        write_parquet(getattr(out, table), tmp / f"{table}.parquet", key)
-    (tmp / "data_quality.md").write_text(out.report)
-    (tmp / FAILED).write_text(json.dumps(out.failed, indent=2, sort_keys=True) + "\n")
-    residuals = build_residuals(
-        out.returns, out.sectors, out.prices, stocks_to_model(out.candidates, out.returns), load_config("factors", root), cfg["factors"]["market"]
-    )
-    write_parquet(residuals, tmp / "residuals.parquet", [DATE, TICKER])
-    (tmp / COMPLETE).write_text(snapshot + "\n")
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    os.replace(tmp, out_dir)
+
+    def write(tmp: Path) -> None:
+        for table, key in (("candidates", [TICKER]), ("prices", [DATE, TICKER]), ("actions", [DATE, TICKER]), ("returns", [DATE, TICKER]),
+                           ("universe", [DATE, TICKER]), ("sectors", [TICKER, "valid_from"])):
+            write_parquet(getattr(out, table), tmp / f"{table}.parquet", key)
+        (tmp / "data_quality.md").write_text(out.report)
+        (tmp / FAILED).write_text(json.dumps(out.failed, indent=2, sort_keys=True) + "\n")
+        residuals = build_residuals(
+            out.returns, out.sectors, out.prices, stocks_to_model(out.candidates, out.returns), load_config("factors", root), cfg["factors"]["market"]
+        )
+        write_parquet(residuals, tmp / "residuals.parquet", [DATE, TICKER])
+
+    write_whole(out_dir, snapshot, write)
 
 
 def read_tables(out_dir: Path) -> dict[str, pd.DataFrame]:
@@ -497,7 +531,7 @@ def locked(path: Path) -> Iterator[None]:
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as err:
-            raise AlreadyRunning(f"another daily run holds {path}") from err
+            raise AlreadyRunning(f"another job or check holds {path}: try again once it has finished") from err
         yield
 
 
