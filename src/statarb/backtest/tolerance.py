@@ -140,7 +140,7 @@ def shifted_dates(earlier: Iterable[Mapping[str, Any]], later: Iterable[Mapping[
     if a == b:
         return ""
     return (
-        f" The dates the entries took from the tables differ, so the market ETF's sessions moved: {sorted(a - b)[:4]} only in the earlier, "
+        f" The dates the entries took from the tables differ (the market ETF's sessions, or `[period]` of config/models.toml): {sorted(a - b)[:4]} only in the earlier, "
         f"{sorted(b - a)[:4]} only in the later."
     )
 

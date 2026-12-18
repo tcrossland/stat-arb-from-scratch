@@ -69,7 +69,6 @@ def test_nested_metrics_are_compared_leaf_by_leaf_and_labels_are_not() -> None:
     assert diffs["blocks[].train_rows"].largest == 1 and diffs["blocks[].chosen.lr"].largest == 0
 
 
-
 def test_a_table_keyed_by_numbers_is_one_metric() -> None:
     def rates(at_02: float) -> dict:
         return {"turnover_by_rate": {"0.01": 0.0, "0.02": at_02, "0.1": 0.5}, "ann_return": 0.1}
@@ -100,6 +99,7 @@ def test_moved_sessions_are_named_when_phase_5_entries_do_not_match() -> None:
     assert "('first_date', '2019-01-02')" in note and "('first_date', '2019-01-03')" in note
     with pytest.raises(ValueError, match="only in the earlier"):
         compare([path("2019-01-02")], [path("2019-01-03")])
+
 
 def test_an_entry_on_one_side_only_raises() -> None:
     with pytest.raises(ValueError, match="only in the later"):
@@ -165,7 +165,6 @@ def test_the_runner_stops_on_an_entry_on_one_side_only(root, capsys) -> None:
     assert not (root / "reports" / "tolerance").exists()
 
 
-
 def test_the_runner_names_moved_sessions(root, capsys) -> None:
     def path(first: str, snapshot: str) -> dict:
         return experiments.entry({"kind": "path", "name": "p", "first_date": first}, {"sharpe": 1.0}, 1, {"price_snapshot": snapshot}, NOW)
@@ -175,7 +174,8 @@ def test_the_runner_names_moved_sessions(root, capsys) -> None:
     experiments.append(root / "reports" / "phase-05" / "experiments.jsonl", [path("2019-01-02", "2026-11-16")])
     assert tolerance.main([]) == 1
     err = capsys.readouterr().err
-    assert "phase-05: the logs hold different entries" in err and "market ETF's sessions moved" in err
+    assert "phase-05: the logs hold different entries" in err and "the market ETF's sessions, or `[period]`" in err
+
 
 def test_the_runner_stops_without_the_overlay_or_on_the_wrong_snapshot(root, monkeypatch, capsys) -> None:
     _write_logs(root, {"phase-02": _log("2026-11-16")})
