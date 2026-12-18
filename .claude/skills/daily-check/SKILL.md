@@ -55,7 +55,11 @@ Columns a run log lacks, as older lines do, come back empty with `union_by_name`
 - **problems** should be empty, `reproduced` should match the frozen path's id in every run that processed a session, and `git_dirty` should be false.
 - **git_commit** changing between runs means the clone was updated. Name both commits and list what came in with `git -C "$CLONE" log --oneline <old>..<new>`.
 - **backup** says whether the ledger was pushed. A failed backup does not fail the run, so report it even when the status is `done`.
-- **No line for today** after the scheduled time, with the agent not running: the run script stopped before the job started, often on a locked keychain. The scheduler's log (`daily.log`) holds the error.
+- **No line for today** after the scheduled time, with the agent not running: the job never got past its start. The scheduler's log (`daily.log`) holds the error, and names one of two causes:
+  - the run script stopped before the job started, often on a locked keychain;
+  - an `AlreadyRunning` traceback: another run or a reproduction check run by hand held the job's lock when it started. Its session waits for the next run, which processes it late; say so, since the run's review lists late sessions.
+
+  The momentum job's log (`momentum.log`) shows the same for its own lock.
 
 **The momentum job** keeps a run log per path in `$CLONE/data/paper-momentum/<path>/runs.jsonl`, one folder per path beside `processed`, `reference` and `backup`, and its log in `$CLONE/data/paper-momentum/momentum.log`. Run the same query on each path's run log. It reads the sessions the reversal ledger recorded, so it can only be as far on as the daily job. `incomplete` means the session it waited for was not in the reversal ledger within the hour; the next run retries.
 
