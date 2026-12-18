@@ -439,6 +439,28 @@ def test_an_interrupted_rebuild_leaves_the_complete_folder_as_it_was(tmp_path, s
     assert [p.name for p in out.parent.iterdir()] == ["2026-11-16"]
 
 
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt(), OSError("disk full")])
+def test_a_rebuild_interrupted_between_its_renames_puts_the_complete_folder_back(tmp_path, stub_build, monkeypatch, interrupt) -> None:
+    """The old folder is already renamed aside when the new one fails to take its place."""
+    out = tmp_path / "reference" / "2026-11-16"
+    daily.build_tables(repo_root(), "2026-11-16", "d1ge57", out)
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    rename, calls = daily.os.rename, []
+
+    def failing_second(src, dst):
+        calls.append((src, dst))
+        if len(calls) == 2:
+            raise interrupt
+        return rename(src, dst)
+
+    monkeypatch.setattr(daily.os, "rename", failing_second)
+    with pytest.raises(type(interrupt)):
+        daily.build_tables(repo_root(), "2026-11-16", "d1ge57", out)
+    assert len(calls) == 3                                                 # aside, the failed move into place, back
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+    assert [p.name for p in out.parent.iterdir()] == ["2026-11-16"]
+
+
 def test_a_build_leaves_another_builds_folder_alone(tmp_path, stub_build) -> None:
     """The fixed `<snapshot>.tmp` of earlier code was deleted by any build that found it, mid-write or not."""
     other = tmp_path / "reference" / "2026-11-16.tmp"

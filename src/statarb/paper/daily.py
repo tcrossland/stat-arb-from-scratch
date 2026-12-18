@@ -399,8 +399,14 @@ def write_whole(out_dir: Path, marker: str, write: Callable[[Path], None]) -> No
     place; a folder already there is first renamed aside, so `out_dir` is at
     every moment the old folder, the new one or absent, and never a folder
     marked complete with tables missing. The temporary names start with a dot,
-    so a sort of the snapshots never takes one for the latest. An interrupted
-    build removes its own folder and leaves `out_dir` as it was.
+    so a sort of the snapshots never takes one for the latest.
+
+    A build that raises, an interrupt from the keyboard included, removes its
+    temporary folders and leaves `out_dir` as it was: a folder renamed aside
+    is renamed back if the new one did not take its place. A process killed
+    outright (SIGTERM, SIGKILL) runs none of this. It can leave a temporary
+    folder beside `out_dir`, and `out_dir` absent if it was killed between the
+    two renames; every caller builds an absent folder again.
     """
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.", suffix=".tmp", dir=out_dir.parent))
@@ -414,6 +420,8 @@ def write_whole(out_dir: Path, marker: str, write: Callable[[Path], None]) -> No
             pass
         os.rename(tmp, out_dir)
     finally:
+        if aside.exists() and not out_dir.exists():    # the new folder never took its place: put the old one back
+            os.rename(aside, out_dir)
         for left in (tmp, aside):
             if left.exists():
                 shutil.rmtree(left)
