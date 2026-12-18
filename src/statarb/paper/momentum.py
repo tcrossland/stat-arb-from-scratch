@@ -43,6 +43,10 @@ differ only in the strategy.
   built from the snapshot the reversal ledger records for its session. Decision
   record 0010's amendment of 2026-11-28 lets it read the forward days. Like the
   job, it checks the frozen records first and takes the job's lock.
+- **Reproduction check.** The job's check run on its own. It checks the frozen
+  records first and takes the job's lock, so it never rebuilds the reference
+  tables while the job or the drift report reads or builds them; it waits for
+  neither, and while one runs it exits with code 1, changing nothing.
 """
 
 from __future__ import annotations
@@ -622,16 +626,21 @@ def main(argv: list[str] | None = None) -> int:
         problems = check(root)
         print("\n".join(problems) if problems else "every path matches its frozen record")
         return 1 if problems else 0
-    if args.command == "reproduce":
+    if args.command == "reproduce":           # under the job's lock, waiting for nothing
         require(root)
         cfg, s = load_momentum_config(root), load_settings(root)
-        tables = reference_tables(root, cfg, daily.stderr_log)
         problems = []
-        for spec in cfg.runs:
-            entry = frozen_entry(root, spec)
-            found = reproduce.check(tables, cfg.strategy(s, spec), entry)
-            problems += [f"{spec.name}: {p}" for p in found]
-            print(f"{spec.name}: " + ("differs" if found else f"reproduces log entry {entry['config_id']}"))
+        try:
+            with daily.locked(paper_dir(root, cfg) / LOCK):
+                tables = reference_tables(root, cfg, daily.stderr_log)
+                for spec in cfg.runs:
+                    entry = frozen_entry(root, spec)
+                    found = reproduce.check(tables, cfg.strategy(s, spec), entry)
+                    problems += [f"{spec.name}: {p}" for p in found]
+                    print(f"{spec.name}: " + ("differs" if found else f"reproduces log entry {entry['config_id']}"))
+        except daily.AlreadyRunning as err:
+            print(err, file=sys.stderr)
+            return 1
         print("\n".join(problems), file=sys.stderr)
         return 1 if problems else 0
     now = dt.datetime.fromisoformat(args.now) if args.now else dt.datetime.now(dt.UTC)

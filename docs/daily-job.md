@@ -142,7 +142,7 @@ A run as of a time before the first session is due finds nothing to process and 
 
 - **Fire every day, weekends included.** A run with nothing due takes a few seconds and changes nothing but the run log.
 - **Pick a local time at or after 06:00 New York on every day of the year,** with a few minutes of margin for a slow clock. In Central Europe, 13:15, the time decision record 0007 sets, is 07:15 New York for most of the year and 08:15 in the weeks when the two change their clocks on different dates. It stays after 06:00 New York if the host moves to London.
-- **Overlapping runs are safe:** the second finds the lock held and exits with an error, changing nothing.
+- **Overlapping runs are safe:** the second finds the lock held and exits with an error, changing nothing. The drift report and the reproduction check run by hand (section 6) take the same lock.
 
 The job exits:
 - **0** when it processed every due session or found none;
@@ -263,7 +263,7 @@ Open the pull request, then remove the worktree with `cd /path/to/stat-arb-forwa
 cd /path/to/stat-arb-forward && mkdir ../stat-arb-aside && mkdir -p ../stat-arb-aside/phase-06 ../stat-arb-aside/phase-08/forward && mv reports/phase-06/daily reports/phase-06/drift ../stat-arb-aside/phase-06/ && mv reports/phase-08/forward/daily reports/phase-08/forward/drift ../stat-arb-aside/phase-08/forward/ && git pull --ff-only && rsync -a --ignore-existing ../stat-arb-aside/ reports/
 ```
 
-Then check that the config still matches the frozen record and that the frozen path still reproduces. A run by hand with no session due skips the reproduction check, so run both checks on their own, offline and without keys, with the raw store that holds the pinned snapshot:
+Then check that the config still matches the frozen record and that the frozen path still reproduces. A run by hand with no session due skips the reproduction check, so run both checks on their own, offline and without keys, with the raw store that holds the pinned snapshot. The reproduction check takes the daily job's lock and waits for no job: while the daily job or the drift report runs, or another check, it exits 1 with the lock's message and changes nothing, so run it again once that has finished:
 
 ```bash
 cd /path/to/stat-arb-forward && uv run --offline --locked python -m statarb.paper.frozen && STATARB_RAW=/path/to/raw uv run --offline --locked python -m statarb.paper.reproduce
@@ -327,7 +327,7 @@ A solver failure is not a refusal: the book is held, as in the backtest, and the
 
 **It never downloads, and follows the reversal ledger.** Each ledger day of the reversal run names the snapshot it was built from. The momentum job reads each due session from that snapshot in the raw store, so the two runs read the same bars for every session, late ones included. A session the reversal run has not yet recorded is waited for once, for up to an hour, checking every 30 seconds, in case the daily job is still running. After that the run stops there as `incomplete`, exits 1, and the next run retries. So does a session whose snapshot is missing from the raw store or incomplete. It refuses to start if `[paths] paper` of `config/momentum_forward.toml` overlaps the reversal run's folder, or if `STATARB_MOMENTUM_BACKUP_REMOTE` is the reversal run's backup address.
 
-**Before any session** it checks each path's frozen record (`reports/phase-08/forward/frozen-<path>.json`) and rebuilds each path's backtest on reference tables from the pinned snapshot, requiring the metrics of its logged entry exactly. To run those checks by hand in the clone:
+**Before any session** it checks each path's frozen record (`reports/phase-08/forward/frozen-<path>.json`) and rebuilds each path's backtest on reference tables from the pinned snapshot, requiring the metrics of its logged entry exactly. Run by hand, `reproduce` takes the momentum job's lock and waits for no job: while the momentum job or its drift report runs, or another check, it exits 1 and changes nothing. To run those checks by hand in the clone:
 
 ```bash
 cd /path/to/stat-arb-forward && uv run --offline --locked python -m statarb.paper.momentum frozen && uv run --offline --locked python -m statarb.paper.momentum reproduce

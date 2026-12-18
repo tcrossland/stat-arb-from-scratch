@@ -5,8 +5,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import shutil
 import subprocess
 from dataclasses import replace
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -16,9 +18,11 @@ import pytest
 from helpers import MARKET_CAL, em_dash_breaches
 from runner_helpers import market_long, market_settings
 from statarb.backtest import experiments
+from statarb.config import repo_root
 from statarb.data import cache
+from statarb.data.schema import DATE, TICKER
 from statarb.paper import backup as backup_
-from statarb.paper import daily, frozen, ledger
+from statarb.paper import daily, frozen, ledger, reproduce
 from statarb.paper import sessions as sessions_
 from statarb.paper.config import TRAILING
 from statarb.paper.day import strategy_of, strategy_panels
@@ -328,6 +332,144 @@ def test_the_lock_refuses_a_second_run(tmp_path) -> None:
         pass
     with daily.locked(tmp_path / "daily.lock"):                 # released
         pass
+
+
+def _copied_config(tmp_path):
+    shutil.copytree(repo_root() / "config", tmp_path / "config")
+    return tmp_path
+
+
+def test_the_reproduction_check_refuses_while_the_lock_is_held(tmp_path, monkeypatch, capsys) -> None:
+    """Run by hand during the job, the drift report or another check, it exits at once and changes nothing."""
+    root = _copied_config(tmp_path)
+    monkeypatch.setattr(reproduce, "repo_root", lambda: root)
+    monkeypatch.setattr(frozen, "require", lambda _root: "hash")
+    monkeypatch.setattr(daily, "reproduction", lambda *a: pytest.fail("rebuilt the reference tables under another run's lock"))
+    paper = root / "data" / "paper"
+    with daily.locked(paper / daily.LOCK):
+        assert reproduce.main([]) == 1
+    assert "holds" in capsys.readouterr().err
+    assert sorted(p.name for p in paper.iterdir()) == [daily.LOCK]
+
+
+def test_the_reproduction_check_holds_the_lock_while_it_rebuilds(tmp_path, monkeypatch, capsys) -> None:
+    root = _copied_config(tmp_path)
+    monkeypatch.setattr(reproduce, "repo_root", lambda: root)
+    monkeypatch.setattr(frozen, "require", lambda _root: "hash")
+
+    def reproduction(_root):
+        with pytest.raises(daily.AlreadyRunning), daily.locked(root / "data" / "paper" / daily.LOCK):
+            pass
+        return daily.Reproduction(ENTRY, ())
+
+    monkeypatch.setattr(daily, "reproduction", reproduction)
+    assert reproduce.main([]) == 0
+    assert ENTRY in capsys.readouterr().out
+
+
+def test_the_reproduction_check_refuses_with_nothing_frozen_before_taking_the_lock(tmp_path, monkeypatch) -> None:
+    from test_paper_frozen import _unfrozen
+
+    root = _unfrozen(tmp_path)
+    monkeypatch.setattr(reproduce, "repo_root", lambda: root)
+    with pytest.raises(frozen.FrozenConfigError, match="waits for the decision record"):
+        reproduce.main([])
+    assert not (root / "data" / "paper").exists()
+
+
+# Building tables whole --------------------------------------------------------------------------
+
+
+def _key_frame(*columns: str) -> pd.DataFrame:
+    """A one-row frame with the given key columns: enough for `write_parquet`, no data."""
+    values = {DATE: pd.Timestamp("2026-01-02"), TICKER: "AAA", "valid_from": pd.Timestamp("2026-01-02")}
+    return pd.DataFrame({c: [values[c]] for c in columns})
+
+
+@pytest.fixture
+def stub_build(monkeypatch):
+    """`build_tables` with the phase 0 build and the residuals stubbed: returns the residual stub's calls, which
+    a test sets to raise to interrupt the build after its tables are written and before its marker."""
+    import statarb.data.build as data_build
+    import statarb.factors.build as factors_build
+
+    out = SimpleNamespace(
+        candidates=_key_frame(TICKER), prices=_key_frame(DATE, TICKER), actions=_key_frame(DATE, TICKER), returns=_key_frame(DATE, TICKER),
+        universe=_key_frame(DATE, TICKER), sectors=_key_frame(TICKER, "valid_from"), report="synthetic\n", failed=[],
+    )
+    monkeypatch.setattr(data_build, "build", lambda *a: out)
+    monkeypatch.setattr(data_build, "price_rules", lambda *a: None)
+    monkeypatch.setattr(factors_build, "stocks_to_model", lambda *a: [])
+    residuals = {"raise": None}
+
+    def build_residuals(*a):
+        if residuals["raise"] is not None:
+            raise residuals["raise"]
+        return _key_frame(DATE, TICKER)
+
+    monkeypatch.setattr(factors_build, "build_residuals", build_residuals)
+    return residuals
+
+
+def test_a_build_writes_every_table_and_its_marker(tmp_path, stub_build) -> None:
+    out = tmp_path / "reference" / "2026-11-16"
+    daily.build_tables(repo_root(), "2026-11-16", "d1ge57", out)
+    assert (out / daily.COMPLETE).read_text() == "2026-11-16\n"
+    assert {f"{t}.parquet" for t in ("candidates", "prices", "actions", "returns", "universe", "sectors", "residuals")} <= {p.name for p in out.iterdir()}
+    assert [p.name for p in out.parent.iterdir()] == ["2026-11-16"]           # no temporary folder left
+
+
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt(), OSError("disk full")])
+def test_a_build_interrupted_before_its_marker_leaves_no_destination_folder(tmp_path, stub_build, interrupt) -> None:
+    out = tmp_path / "reference" / "2026-11-16"
+    stub_build["raise"] = interrupt
+    with pytest.raises(type(interrupt)):
+        daily.build_tables(repo_root(), "2026-11-16", "d1ge57", out)
+    assert list(out.parent.iterdir()) == []
+
+
+def test_an_interrupted_rebuild_leaves_the_complete_folder_as_it_was(tmp_path, stub_build) -> None:
+    out = tmp_path / "reference" / "2026-11-16"
+    daily.build_tables(repo_root(), "2026-11-16", "d1ge57", out)
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    stub_build["raise"] = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        daily.build_tables(repo_root(), "2026-11-16", "d1ge57", out)
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+    assert [p.name for p in out.parent.iterdir()] == ["2026-11-16"]
+
+
+def test_a_build_leaves_another_builds_folder_alone(tmp_path, stub_build) -> None:
+    """The fixed `<snapshot>.tmp` of earlier code was deleted by any build that found it, mid-write or not."""
+    other = tmp_path / "reference" / "2026-11-16.tmp"
+    other.mkdir(parents=True)
+    (other / "prices.parquet").write_bytes(b"another build's")
+    daily.build_tables(repo_root(), "2026-11-16", "d1ge57", tmp_path / "reference" / "2026-11-16")
+    assert (other / "prices.parquet").read_bytes() == b"another build's"
+
+
+def test_overlapping_builds_each_leave_a_whole_folder(tmp_path) -> None:
+    """A build that finishes while another is writing is replaced whole by the later one, never mixed with it."""
+    out = tmp_path / "2026-11-16"
+
+    def write(name: str, during=None):
+        def fill(folder):
+            (folder / "first").write_text(name)
+            if during is not None:
+                during()
+            (folder / "second").write_text(name)
+        return fill
+
+    daily.write_whole(out, "2026-11-16", write("outer", lambda: daily.write_whole(out, "2026-11-16", write("inner"))))
+    assert {p.name: p.read_text() for p in out.iterdir()} == {"first": "outer", "second": "outer", daily.COMPLETE: "2026-11-16\n"}
+    assert [p.name for p in tmp_path.iterdir()] == ["2026-11-16"]
+
+
+def test_temporary_folders_never_sort_as_the_latest_snapshot(tmp_path) -> None:
+    """`drift.latest_tables` and the ledger explorer take the last complete folder by name."""
+    seen = []
+    daily.write_whole(tmp_path / "2026-12-15", "2026-12-15", lambda folder: seen.append(folder.name))
+    assert max(seen[0], "2026-11-16") == "2026-11-16"                    # below even an earlier snapshot
 
 
 def test_git_state_ignores_the_notes_directory(tmp_path) -> None:

@@ -517,3 +517,38 @@ def test_refuses_the_reversal_runs_folder_or_backup(job_root, monkeypatch) -> No
             momentum.run_daily(root, _now_after(cfg, 1), 0.0)
         assert not (root / "data" / "paper").exists()                     # refused before taking a lock or writing a log
     momentum.check_separate(root, cfg, "git@host:owner/momentum.git")
+
+
+def test_the_reproduction_check_refuses_while_the_lock_is_held(job_root, monkeypatch, capsys) -> None:
+    """Run by hand during the job, the drift report or another check, it exits at once and changes nothing."""
+    root, cfg, _ = job_root
+    monkeypatch.setattr(momentum, "repo_root", lambda: root)
+    monkeypatch.setattr(momentum, "reference_tables", lambda *_: pytest.fail("rebuilt the reference tables under another run's lock"))
+    base = momentum.paper_dir(root, cfg)
+    with daily.locked(base / momentum.LOCK):
+        assert momentum.main(["reproduce"]) == 1
+    assert "holds" in capsys.readouterr().err
+    assert sorted(p.name for p in base.iterdir()) == [momentum.LOCK]
+
+
+def test_the_reproduction_check_holds_the_lock_while_it_rebuilds(job_root, monkeypatch, capsys) -> None:
+    root, cfg, _ = job_root
+    monkeypatch.setattr(momentum, "repo_root", lambda: root)
+
+    def reference_tables(*_):
+        with pytest.raises(daily.AlreadyRunning), daily.locked(momentum.paper_dir(root, cfg) / momentum.LOCK):
+            pass
+        return {}
+
+    monkeypatch.setattr(momentum, "reference_tables", reference_tables)
+    assert momentum.main(["reproduce"]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{spec.name}: reproduces log entry entry-{spec.name}" for spec in cfg.runs]
+
+
+def test_the_reproduction_check_refuses_a_changed_record_before_taking_the_lock(job_root, monkeypatch) -> None:
+    root, cfg, _ = job_root
+    monkeypatch.setattr(momentum, "repo_root", lambda: root)
+    monkeypatch.setattr(momentum, "require", lambda _root: (_ for _ in ()).throw(frozen.FrozenConfigError("changed")))
+    with pytest.raises(frozen.FrozenConfigError):
+        momentum.main(["reproduce"])
+    assert not momentum.paper_dir(root, cfg).exists()

@@ -17,6 +17,11 @@ first date to its last, on tables built from the snapshot pinned in
 revisions the source makes to old prices in the daily snapshots cannot fail
 it. The tables are rebuilt for every check with the code as it is, so a
 change to the data or residual build is checked too.
+
+Run by hand, the check takes the daily job's lock (`data/paper/daily.lock`),
+so it never rebuilds the reference tables while the job or the drift report
+reads or builds them. It waits for neither: while either runs, or another
+check, it exits with code 1 and changes nothing.
 """
 
 from __future__ import annotations
@@ -107,11 +112,21 @@ def reference(root: Path) -> tuple[Path, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """The daily job's check, on reference tables rebuilt as it rebuilds them."""
-    from statarb.paper.daily import reproduction  # the job owns the table build
+    """The daily job's check, on reference tables rebuilt as it rebuilds them, under the job's lock.
+
+    A check that overlaps the job, the drift report or another check exits at
+    once with the lock's message and changes nothing: it waits for none of them.
+    """
+    from statarb.paper import daily, frozen  # the job owns the table build and the lock
 
     root = repo_root()
-    result = reproduction(root)
+    frozen.require(root)                       # before anything is read or written, as the drift report does
+    try:
+        with daily.locked(resolve_path(load_config("data", root)["paths"]["paper"], root) / daily.LOCK):
+            result = daily.reproduction(root)
+    except daily.AlreadyRunning as err:
+        print(err, file=sys.stderr)
+        return 1
     print("\n".join(result.problems) if result.problems else f"the frozen path reproduces log entry {result.entry}")
     return 1 if result.problems else 0
 
