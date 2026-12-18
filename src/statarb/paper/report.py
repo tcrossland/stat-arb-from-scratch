@@ -310,12 +310,19 @@ def _exposure_lines(d: Drift) -> list[str]:
 
     if d.live_exposure is None or not any(c.measure.source == "exposure" for c in d.comparisons):
         return []
-    pair = d.live_exposure[["net_gross", "market"]].dropna()
+    pair = d.live_exposure[["held_return", "market"]].dropna()
+    unmatched = int(d.live_exposure["unmatched"].sum()) if "unmatched" in d.live_exposure else 0
+    missing = (
+        f" {unmatched} held name-days have no column in the latest snapshot's tables; they count in the gross with no beta."
+        if unmatched else ""
+    )
     return [(
         "\nThe market and sector measures are per dollar of gross held into each day, from every ledger day with a book. Model beta "
         "and sector exposure are the holdings' Model A betas on their fill day; the fitted return is those exposures times the "
-        "market and sector ETFs' open-to-open returns over the day, split into its market and sector parts; volatilities are "
-        f"annualised. Over the run's {len(pair)} days with a book, the realised beta's standard error is {num(beta_error(pair))}.\n"
+        "market and sector ETFs' open-to-open returns over the day, split into its market and sector parts. The book's own return "
+        "beside it, and its correlation and realised beta with the market ETF, are before trading costs (the P&L less borrow), so "
+        "the cost of filling a book is not read as a move. Volatilities are annualised. Over the run's "
+        f"{len(pair)} days with a book, the realised beta's standard error is {num(beta_error(pair))}.{missing}\n"
     )]
 
 
@@ -374,7 +381,7 @@ def _date_lines(changes: list[tuple[str, pd.DataFrame]], shown: int) -> list[str
     rows = rows.assign(date=rows["date"].dt.strftime("%Y-%m-%d"))
     out = [table(rows[["snapshot", *(c for c in rows.columns if c != "snapshot")]])]
     if left:
-        out.append(f"\nLeft out, with fewer rows changed than the {shown} dates shown: " + "; ".join(left) + ".")
+        out.append("\nNot shown: " + "; ".join(left) + ".")
     return out
 
 

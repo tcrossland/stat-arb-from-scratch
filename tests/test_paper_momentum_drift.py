@@ -141,7 +141,7 @@ def test_both_paths_measure_market_and_sector_exposure_from_their_first_day_with
     booked = live["gross"] > 0
     held_from = int(np.argmax(booked.to_numpy()))
     assert held_from == 2 and booked.iloc[held_from:].all()               # decided at the first close, filled at the next open, held into the third session
-    assert live.loc[booked, ["model_beta", "sector_abs", "fitted", "net_gross"]].notna().all().all()
+    assert live.loc[booked, ["model_beta", "sector_abs", "fitted", "held_return"]].notna().all().all()
     by_key = {c.measure.key: c for c in got["comparisons"]}
     for m in drift.EXPOSURE_MEASURES:
         assert by_key[m.key].days == days - held_from and by_key[m.key].windows > 0 and by_key[m.key].verdict != "no data"

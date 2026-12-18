@@ -27,9 +27,9 @@ measures its strategy has (`measures_for`).
   a book still filling reads as the book it holds, and with no ramp-up: the
   model beta and sector exposure of the holdings (Model A's betas on their
   fill day), the volatility of the return those exposures explain, split into
-  market and sector parts, beside the net return's own, and the correlation
-  and regression beta of the net return on the market ETF's open-to-open
-  return (`exposure_measures`). The reference path's books are measured the
+  market and sector parts, beside the book's own return before trading costs,
+  and the correlation and regression beta of that return on the market ETF's
+  open-to-open return (`exposure_measures`). The reference path's books are measured the
   same way.
 - **Revisions.** Every daily snapshot's bars against the snapshot before it,
   over the dates both hold, both read with today's rules so that only the
@@ -179,11 +179,12 @@ EXPOSURE_MEASURES: tuple[Measure, ...] = (
             "exposure", "fitted_market"),
     Measure("fitted_sector_vol", "fitted return's sector part, volatility per dollar of gross", "exposure", "volatility", WINDOW, False,
             "exposure", "fitted_sector"),
-    Measure("net_vol", "net return, volatility per dollar of gross", "exposure", "volatility", WINDOW, False, "exposure", "net_gross"),
-    Measure("correlation", "correlation of the net return with the market ETF's", "exposure", "correlation", WINDOW, False, "exposure",
-            "net_gross"),
-    Measure("realised_beta", "realised beta of the net return per dollar of gross on the market ETF's", "exposure", "beta", WINDOW, False,
-            "exposure", "net_gross"),
+    Measure("held_vol", "return before trading costs, volatility per dollar of gross", "exposure", "volatility", WINDOW, False, "exposure",
+            "held_return"),
+    Measure("correlation", "correlation of the return before trading costs with the market ETF's", "exposure", "correlation", WINDOW,
+            False, "exposure", "held_return"),
+    Measure("realised_beta", "realised beta of the return before trading costs per dollar of gross on the market ETF's", "exposure", "beta",
+            WINDOW, False, "exposure", "held_return"),
 )
 
 CALIBRATED = ("forecast_sd", "slope", "negative")   # what a strategy with no calibration, as momentum's, has none of
@@ -316,15 +317,19 @@ def band_by_day(reference: pd.Series, days: int, band: tuple[float, float]) -> p
 
 
 def exposure_measures(dates: pd.DatetimeIndex, held: np.ndarray, beta_market: np.ndarray, beta_sector: np.ndarray, etf_index: np.ndarray,
-                      etf_returns: np.ndarray, market: np.ndarray, net: np.ndarray) -> pd.DataFrame:
-    """Per day, per dollar of gross held into it: the book's Model A exposures, the return they earn and its net return.
+                      etf_returns: np.ndarray, market: np.ndarray, held_return: np.ndarray, gross: np.ndarray | None = None) -> pd.DataFrame:
+    """Per day, per dollar of gross held into it: the book's Model A exposures, the return they earn and the book's own.
 
     `held` (days x names) is the book carried into each day, per unit of
     capital. `beta_market`, `beta_sector` and `etf_index` (days x names) are
     each name's Model A betas and sector ETF, a column of `etf_returns` or -1
     for none, as they stood when the book was filled. `etf_returns` (days x
     sector ETFs) and `market` (days) are the ETFs' returns over each day, and
-    `net` (days) the book's net return per unit of capital.
+    `held_return` (days) the book's P&L less borrow per unit of capital: its
+    return before trading costs, so the cost of filling a book from flat, large
+    per dollar of a small gross, is not read as a move. `gross` is the book's
+    gross where `held` leaves out names, the sum of `held`'s absolute values
+    by default.
 
     - `model_beta`: the holdings times their market betas. A missing beta counts
       as zero, as phase 4 counts it (`statarb.portfolio.run.exposures`).
@@ -334,12 +339,13 @@ def exposure_measures(dates: pd.DatetimeIndex, held: np.ndarray, beta_market: np
     - `fitted_market`, `fitted_sector` and `fitted`: the model beta times the
       market's return, each sector exposure times its ETF's return less the
       market's, and their sum.
-    - `net_gross`: the net return. `gross` and `market` are as given.
+    - `held_return`: the return before trading costs. `gross` and `market` are
+      as given.
 
     Every measure but `gross` and `market` is NaN on a day held flat.
     """
     held = np.asarray(held, dtype="float64")
-    gross = np.abs(held).sum(axis=1)
+    gross = np.abs(held).sum(axis=1) if gross is None else np.asarray(gross, dtype="float64")
     per = np.divide(1.0, gross, out=np.full(len(gross), np.nan), where=gross > 0)
     beta = np.nansum(held * beta_market, axis=1)
     loading = np.nan_to_num(held * beta_sector)
@@ -358,15 +364,15 @@ def exposure_measures(dates: pd.DatetimeIndex, held: np.ndarray, beta_market: np
             "fitted_market": fitted_market * per,
             "fitted_sector": fitted_sector * per,
             "fitted": (fitted_market + fitted_sector) * per,
-            "net_gross": np.asarray(net, dtype="float64") * per,
+            "held_return": np.asarray(held_return, dtype="float64") * per,
             "market": market,
         },
         index=dates,
     )
 
 
-def held_exposures(plab: PortfolioLab, positions: np.ndarray, held: np.ndarray, net: np.ndarray) -> pd.DataFrame:
-    """`exposure_measures` for books held into the lab's dates at `positions`: `held` (days x grid tickers), `net` per unit of capital.
+def held_exposures(plab: PortfolioLab, positions: np.ndarray, held: np.ndarray, held_return: np.ndarray, gross: np.ndarray | None = None) -> pd.DataFrame:
+    """`exposure_measures` for books held into the lab's dates at `positions`: `held` (days x grid tickers), `held_return` per unit of capital.
 
     A book held into a grid time was filled at the grid time before, and its
     names' betas are that date's row, from a window that ends the day before.
@@ -388,18 +394,29 @@ def held_exposures(plab: PortfolioLab, positions: np.ndarray, held: np.ndarray, 
     etf_index = np.hstack([plab.etf_index[filled], np.tile(np.arange(e), (days, 1)), np.full((days, 1), -1)])
     returns = grid.returns[positions]
     return exposure_measures(tables.dates[positions], np.asarray(held)[:, order], beta_market, beta_sector, etf_index,
-                             returns[:, [col[t] for t in etfs]], returns[:, col[tables.market]], net)
+                             returns[:, [col[t] for t in etfs]], returns[:, col[tables.market]], held_return, gross)
 
 
-def live_exposures(frame: pd.DataFrame, panels: Panels, net: pd.Series) -> pd.DataFrame:
-    """`held_exposures` of a ledger's books on the panels' tables, with the ledger's net return per unit of capital."""
+def live_exposures(frame: pd.DataFrame, panels: Panels) -> pd.DataFrame:
+    """`held_exposures` of a ledger's books on the panels' tables, with `unmatched`: held names the tables lack.
+
+    The return before trading costs and the gross are the ledger's own, over
+    every name it held. A held name with no column in the tables, such as one
+    the latest snapshot failed to return, counts in the gross with no beta, as
+    a missing beta counts.
+    """
     days = pd.DatetimeIndex(sorted(frame[DATE].unique()))
-    tickers = getattr(panels.plab.lab.grids, panels.plab.kind).tickers
-    held = frame.pivot(index=DATE, columns=TICKER, values="held").reindex(index=days, columns=list(tickers)).fillna(0.0)
+    tickers = list(getattr(panels.plab.lab.grids, panels.plab.kind).tickers)
+    wide = frame.pivot(index=DATE, columns=TICKER, values="held").reindex(index=days).fillna(0.0)
+    unmatched = (wide.drop(columns=[t for t in wide.columns if t in set(tickers)]) != 0).sum(axis=1)
     positions = panels.dates.get_indexer(days)
     if (positions < 0).any():
         raise ValueError(f"ledger days missing from the tables: {list(days[positions < 0].date)}")
-    return held_exposures(panels.plab, positions, held.to_numpy(), net.reindex(days).to_numpy())
+    g = frame.groupby(DATE, sort=True)
+    held_return = (g["pnl"].sum() - g["borrow"].sum()).reindex(days).to_numpy()
+    out = held_exposures(panels.plab, positions, wide.reindex(columns=tickers, fill_value=0.0).to_numpy(), held_return,
+                         np.abs(wide.to_numpy()).sum(axis=1))
+    return out.assign(unmatched=unmatched.to_numpy())
 
 
 # Revisions -----------------------------------------------------------------------------------------
@@ -606,10 +623,12 @@ def against_reference(frame: pd.DataFrame, panels: Panels, ref: Panels, strategy
     ref_book = path_outcome(ref.plab, strategy.forecast, strategy.rule, strategy.kappa, strategy.book_size, result).daily[["turnover", "exposure", "net"]]
     prev = np.vstack([np.zeros((1, result.holdings.shape[1])), result.holdings[:-1]])
     at = ref.dates.get_indexer(ref_book.index)
-    ref_exposure = held_exposures(ref.plab, at, prev[at], ref_book["net"].to_numpy())
+    if (at < 0).any():
+        raise ValueError("the reference path has days its panels lack")
+    ref_exposure = held_exposures(ref.plab, at, prev[at], result.pnl.sum(axis=1)[at] - result.borrow[at])
     live_signal = panel_measures(panels).loc[days]
     live_book = book_measures(frame)
-    live_exposure = live_exposures(frame, panels, live_book["net"])
+    live_exposure = live_exposures(frame, panels)
     dates = ref.dates
     return {
         "reference_span": (dates[ref.start], dates[-1]),

@@ -147,10 +147,12 @@ BETA_SECTOR = np.array([[0.5, 1.0, 2.0, np.nan]] * 2)
 ETF_INDEX = np.array([[0, 0, 1, -1]] * 2)                  # two names in the first sector ETF, one in the second, one in none
 
 
-def _two_days(held_day: np.ndarray, etf_returns=((0.0, 0.0), (0.03, -0.02)), market=(0.0, 0.01), net=(0.0, 0.002)) -> pd.DataFrame:
+def _two_days(held_day: np.ndarray, etf_returns=((0.0, 0.0), (0.03, -0.02)), market=(0.0, 0.01), held_return=(0.0, 0.002),
+              gross=None) -> pd.DataFrame:
     """A flat first day, then `held_day`."""
     held = np.vstack([np.zeros(4), held_day])
-    return drift.exposure_measures(DAY2, held, BETA_MARKET, BETA_SECTOR, ETF_INDEX, np.array(etf_returns), np.array(market), np.array(net))
+    return drift.exposure_measures(DAY2, held, BETA_MARKET, BETA_SECTOR, ETF_INDEX, np.array(etf_returns), np.array(market),
+                                   np.array(held_return), gross)
 
 
 def test_a_book_with_known_betas_gives_its_model_beta_and_sector_exposure_per_dollar_of_gross() -> None:
@@ -159,8 +161,10 @@ def test_a_book_with_known_betas_gives_its_model_beta_and_sector_exposure_per_do
     assert one.iloc[0, 1:-1].isna().all() and one["gross"].iloc[0] == 0      # a day held flat has no exposure
     day = one.iloc[1]
     assert day["model_beta"] == pytest.approx(0.10) and day["sector_abs"] == pytest.approx(0.25) and day["sector_max"] == pytest.approx(0.2)
-    pd.testing.assert_frame_equal(two.drop(columns=["gross", "net_gross"]), one.drop(columns=["gross", "net_gross"]))  # per dollar of gross
-    assert two["gross"].iloc[1] == 2.0 and two["net_gross"].iloc[1] == pytest.approx(0.001)
+    pd.testing.assert_frame_equal(two.drop(columns=["gross", "held_return"]), one.drop(columns=["gross", "held_return"]))  # per dollar of gross
+    assert two["gross"].iloc[1] == 2.0 and two["held_return"].iloc[1] == pytest.approx(0.001)
+    wider = _two_days(book, gross=np.array([0.0, 2.0])).iloc[1]                # a gross that counts a name with no beta
+    assert wider["model_beta"] == pytest.approx(0.05) and wider["sector_abs"] == pytest.approx(0.125)
 
 
 def test_the_fitted_return_splits_into_its_market_and_sector_parts() -> None:
@@ -185,7 +189,7 @@ def test_a_net_return_proportional_to_the_market_gives_that_beta_per_dollar_of_g
     held[:, 0] = gross
     frame = drift.exposure_measures(days, held, np.tile(BETA_MARKET[0], (40, 1)), np.tile(BETA_SECTOR[0], (40, 1)),
                                     np.tile(ETF_INDEX[0], (40, 1)), np.zeros((40, 2)), market, 0.3 * market * gross)
-    pair = frame[["net_gross", "market"]]
+    pair = frame[["held_return", "market"]]
     assert drift.statistic(pair, "beta") == pytest.approx(0.3) and drift.statistic(pair, "correlation") == pytest.approx(1.0)
     assert drift.beta_error(pair) == pytest.approx(0.0, abs=1e-12)
     per_capital = pd.DataFrame({"net": 0.3 * market * gross, "market": market})
@@ -215,14 +219,23 @@ def test_the_paired_and_volatility_statistics_match_their_windows_and_the_beta_h
 def test_the_ledgers_exposures_equal_the_backtests_and_an_etf_counts_as_model_a_defines_it(run) -> None:
     long, strategy, first, last, frame = run
     panels = strategy_panels(long, last, first, strategy)
-    live_book = drift.book_measures(frame)
-    live = drift.live_exposures(frame, panels, live_book["net"])
+    live = drift.live_exposures(frame, panels)
     result = backtest_result(panels, strategy)
     at = panels.dates.get_indexer(live.index)
     held = np.vstack([np.zeros((1, result.holdings.shape[1])), result.holdings[:-1]])[at]
-    path = drift.held_exposures(panels.plab, at, held, live_book["net"].to_numpy())
-    pd.testing.assert_frame_equal(live, path, rtol=1e-12, atol=1e-15)
+    path = drift.held_exposures(panels.plab, at, held, result.pnl.sum(axis=1)[at] - result.borrow[at])
+    pd.testing.assert_frame_equal(live.drop(columns="unmatched"), path, rtol=1e-12, atol=1e-15)
+    assert (live["unmatched"] == 0).all()
     assert (live["model_beta"].notna() == (live["gross"] > 0)).all() and (live["gross"] > 0).sum() > DAYS // 2   # every day with a book
+    book = drift.book_measures(frame)
+    costs = frame.groupby("date")[["cost_spread", "cost_impact", "cost_commission"]].first().sum(axis=1)
+    booked = live["gross"] > 0
+    np.testing.assert_allclose((live["held_return"] * live["gross"])[booked], (book["net"] + costs)[booked], rtol=1e-12)   # before costs
+    day = live.index[booked][2]
+    extra = frame.loc[frame["date"] == day].iloc[[0]].assign(ticker="NOTINTABLES", held=0.25, pnl=0.0, borrow=0.0)
+    gone = drift.live_exposures(pd.concat([frame, extra], ignore_index=True), panels)
+    assert gone.loc[day, "unmatched"] == 1 and gone.loc[day, "gross"] == pytest.approx(live.loc[day, "gross"] + 0.25)
+    assert gone.loc[day, "model_beta"] * gone.loc[day, "gross"] == pytest.approx(live.loc[day, "model_beta"] * live.loc[day, "gross"])
     tables, grid = panels.plab.lab.tables, panels.plab.lab.grids.open
     col = {t: j for j, t in enumerate(grid.tickers)}
     etf = tables.hedges[0]
@@ -322,7 +335,7 @@ def test_the_date_table_shows_each_snapshots_busiest_dates_and_counts_the_rest()
     assert len(shown) == 20 and shown == sorted(shown)                      # in date order
     assert f"| 2026-12-08 | {dates[3]:%Y-%m-%d} | 300 |" in text and f"| 2026-12-08 | {dates[20]:%Y-%m-%d} | 300 |" in text
     assert "2026-12-08: 7 more dates, 7 rows in all" in text
-    assert "Left out" not in "\n".join(report._date_lines([("2026-12-08", by_date)], 27))
+    assert "Not shown" not in "\n".join(report._date_lines([("2026-12-08", by_date)], 27))
 
 
 def test_the_report_counts_each_snapshots_changes_by_date_beside_the_tickers(run, tmp_path) -> None:
@@ -410,11 +423,20 @@ def _drift(run) -> drift.Drift:
     live_signal, ref_signal = every.loc[days], every.loc[every.index < first].dropna(subset=["slope"])
     rng = np.random.default_rng(3)
     ref_book = pd.DataFrame({"turnover": rng.normal(0.2, 0.05, 400), "exposure": rng.normal(0.6, 0.1, 400), "net": rng.normal(0, 0.003, 400)})
+    market = rng.normal(0, 0.01, 400)
+    ref_exposure = pd.DataFrame(
+        {
+            "model_beta": rng.normal(0, 0.05, 400), "sector_abs": rng.uniform(0, 0.3, 400), "sector_max": rng.uniform(0, 0.1, 400),
+            "fitted_market": rng.normal(0, 0.001, 400), "fitted_sector": rng.normal(0, 0.001, 400), "fitted": rng.normal(0, 0.002, 400),
+            "held_return": 0.1 * market + rng.normal(0, 0.005, 400), "market": market,
+        }
+    )
     live_book = drift.book_measures(frame)
+    live_exposure = drift.live_exposures(frame, panels)
     per_day = frame.groupby("date").first()
     return drift.Drift(
         last=last, first=first, entry="f00dfeedf00dfeed", reference_span=(ref_signal.index[0], ref_signal.index[-1]),
-        comparisons=drift.comparisons(live_book, live_signal, ref_book, ref_signal, 2),
+        comparisons=drift.comparisons(live_book, live_signal, ref_book, ref_signal, 2, drift.measures_for(strategy), live_exposure, ref_exposure),
         live_book=live_book, live_signal=live_signal, ref_book=ref_book, ref_signal=ref_signal,
         pnl_band=drift.band_by_day(ref_book["net"], len(days), drift.BAND),
         slope_band=tuple(np.nanpercentile(ref_signal["slope"], drift.WINDOW)),
@@ -423,6 +445,7 @@ def _drift(run) -> drift.Drift:
         runs=drift.run_summary([{"status": "done", "backup": "pushed: abc"}, {"status": "failed", "message": "boom", "as_of": "2021-03-02T11:00:00+00:00"}]),
         lagging=[], missing_returns=per_day["missing_returns"].loc[lambda s: s > 0], source_failed={"2021-03-01": ["ZZZ"]},
         config_hashes=sorted(per_day["config_hash"].unique()), dirty_days=[], snapshot="2021-03-02", ramp_up=2,
+        live_exposure=live_exposure, ref_exposure=ref_exposure,
     )
 
 
@@ -433,6 +456,8 @@ def test_the_report_states_the_verdicts_and_rewrites_the_same_day(run, tmp_path)
     assert path.name == f"{name}.md" and (tmp_path / "drift" / f"{name}.png").exists()
     text = path.read_text()
     assert "- Turnover, signal distributions and IC:" in text and "- P&L:" in text
+    assert "- Market and sector exposure, for context:" in text and "the realised beta's standard error is" in text
+    assert "| model beta, per dollar of gross | mean |" in text and "no column in the latest snapshot's tables" not in text
     assert f"{DAYS} of {DAYS} days are identical" in text and "f00dfeedf00dfeed" in text and "ZZZ" in text and "boom" in text
     assert em_dash_breaches(text) == [] and "(1st to 99th)" in text and "(5th to 95th)" in text
     first = (path.read_bytes(), (tmp_path / "drift" / f"{name}.png").read_bytes())
