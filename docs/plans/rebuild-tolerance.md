@@ -1,6 +1,6 @@
 # The rebuild tolerance, and three changes to the forward runs' checks
 
-Status: planned, 2026-12-09; revised 2026-12-18. Not started. Taken up from the backlog items "Tolerance for a rebuild from another snapshot", whose trigger, a daily-job snapshot four weeks past the pinned one of 2026-11-16, arrived with the snapshot of 2026-12-15 (the job downloads none on Sundays and Mondays, so there is no snapshot of 2026-12-14), and "Revisions by date in the drift report", which that measurement triggers. It also takes the first action of "Market exposure in the drift report", whose second stays in the [backlog](../backlog.md#market-exposure-in-the-drift-report) for the forward run's review, and adds a lock that was never a backlog item.
+Status: in progress. Planned 2026-12-09 and revised 2026-12-18; step 1 built in pull request 56, steps 2 to 7 not started. Taken up from the backlog items "Tolerance for a rebuild from another snapshot", whose trigger, a daily-job snapshot four weeks past the pinned one of 2026-11-16, arrived with the snapshot of 2026-12-15 (the job downloads none on Sundays and Mondays, so there is no snapshot of 2026-12-14), and "Revisions by date in the drift report", which that measurement triggers. It also takes the first action of "Market exposure in the drift report", whose second stays in the [backlog](../backlog.md#market-exposure-in-the-drift-report) for the forward run's review, and adds a lock that was never a backlog item.
 
 ## Purpose
 
