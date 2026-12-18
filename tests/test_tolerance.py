@@ -69,6 +69,38 @@ def test_nested_metrics_are_compared_leaf_by_leaf_and_labels_are_not() -> None:
     assert diffs["blocks[].train_rows"].largest == 1 and diffs["blocks[].chosen.lr"].largest == 0
 
 
+
+def test_a_table_keyed_by_numbers_is_one_metric() -> None:
+    def rates(at_02: float) -> dict:
+        return {"turnover_by_rate": {"0.01": 0.0, "0.02": at_02, "0.1": 0.5}, "ann_return": 0.1}
+
+    diffs = {d.metric: d for d in compare([_entry("p", rates(0.2))], [_entry("p", rates(0.25))])}
+    assert set(diffs) == {"turnover_by_rate.*", "ann_return"}
+    assert diffs["turnover_by_rate.*"].largest == pytest.approx(0.05)
+
+
+def test_a_row_with_no_difference_names_no_entry() -> None:
+    text = tolerance.phase_section("phase-02", _log(), _log("2026-12-15", b={"sharpe": 0.45}))
+    assert "| `ann_return` | 0 | — | 0 | 3 |" in text
+    assert "| `sharpe` | 0.05 | b (`" in text
+
+
+def test_a_label_tells_cost_settings_apart() -> None:
+    base = {"name": "baseline", "spread": 1.5, "impact_coefficient": 0.1, "no_trade_zone": True, "commission": {"name": "ibkr_pro_fixed", "per_share": 0.005}}
+    assert tolerance.label(base) == "baseline, spread=1.5, impact_coefficient=0.1, no_trade_zone=True, commission=ibkr_pro_fixed"
+    assert tolerance.label({**base, "spread": 3.0}) != tolerance.label(base)
+
+
+def test_moved_sessions_are_named_when_phase_5_entries_do_not_match() -> None:
+    def path(first: str) -> dict:
+        return experiments.entry({"kind": "path", "name": "p", "first_date": first, "last_date": "2025-11-13"}, {"sharpe": 1.0}, 1, {}, NOW)
+
+    assert tolerance.shifted_dates([path("2019-01-02")], [path("2019-01-02")]) == ""
+    note = tolerance.shifted_dates([path("2019-01-02")], [path("2019-01-03")])
+    assert "('first_date', '2019-01-02')" in note and "('first_date', '2019-01-03')" in note
+    with pytest.raises(ValueError, match="only in the earlier"):
+        compare([path("2019-01-02")], [path("2019-01-03")])
+
 def test_an_entry_on_one_side_only_raises() -> None:
     with pytest.raises(ValueError, match="only in the later"):
         compare(_log(), [*_log("2026-12-15"), _entry("d", {"sharpe": 0.0})])
@@ -132,6 +164,18 @@ def test_the_runner_stops_on_an_entry_on_one_side_only(root, capsys) -> None:
     assert "only in the earlier" in capsys.readouterr().err
     assert not (root / "reports" / "tolerance").exists()
 
+
+
+def test_the_runner_names_moved_sessions(root, capsys) -> None:
+    def path(first: str, snapshot: str) -> dict:
+        return experiments.entry({"kind": "path", "name": "p", "first_date": first}, {"sharpe": 1.0}, 1, {"price_snapshot": snapshot}, NOW)
+
+    _write_logs(root, {"phase-05": [path("2019-01-03", "2026-12-15")]})
+    (root / "reports" / "phase-05" / "experiments.jsonl").unlink()
+    experiments.append(root / "reports" / "phase-05" / "experiments.jsonl", [path("2019-01-02", "2026-11-16")])
+    assert tolerance.main([]) == 1
+    err = capsys.readouterr().err
+    assert "phase-05: the logs hold different entries" in err and "market ETF's sessions moved" in err
 
 def test_the_runner_stops_without_the_overlay_or_on_the_wrong_snapshot(root, monkeypatch, capsys) -> None:
     _write_logs(root, {"phase-02": _log("2026-11-16")})

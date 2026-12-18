@@ -1,8 +1,10 @@
 """The rebuild tolerance: how far the experiment logs of a rebuild from a later snapshot differ from the published ones.
 
 `compare` is a pure function of two logs. It matches entries by `config_id`, which comes from the
-configuration alone and so is the same for a run on the pinned snapshot and one under the overlay
-`config/tolerance` (the snapshot and the paths are in `run_state`, not in `config`). For each metric it
+configuration and so is the same for a run on the pinned snapshot and one under the overlay
+`config/tolerance` (the snapshot and the paths are in `run_state`, not in `config`). Phase 5 is the
+exception: its entries also record dates taken from the market ETF's sessions (`DATA_DATES`), so they
+match only while the later snapshot holds the same sessions; where they differ, the runner names them. For each metric it
 returns the largest absolute difference, the entry it falls on and the number of entries that differ at
 all. An entry on one side only, or a log that holds a `config_id` twice, raises.
 
@@ -28,6 +30,13 @@ from statarb.config import OVERLAY_ENV, load_config, overlay, repo_root, resolve
 
 PHASES = ("phase-02", "phase-03", "phase-04", "phase-05")
 
+# Dates phase 5 records in its logged configs from the tables, not from config: a path's first and last
+# dates and the walk-forward's development end. They enter `config_id`.
+DATA_DATES = ("first_date", "last_date", "development_end")
+
+# Configuration keys a row's label shows beside the name, as `key=value`, so entries of one name can be told apart.
+LABEL_KEYS = ("rule", "forecast", "book_size", "cost_bps", "source", "spread", "impact_coefficient", "no_trade_zone")
+
 
 @dataclass(frozen=True)
 class Difference:
@@ -35,20 +44,33 @@ class Difference:
 
     metric: str
     largest: float                  # the largest absolute difference; inf where one side is null and the other is not
-    config_id: str                  # the entry it falls on (the first in the earlier log's order on a tie)
+    config_id: str                  # the entry it falls on (the first in the earlier log's order on a tie; any entry when 0)
     entries_differing: int          # entries where the metric differs at all
     entries_compared: int           # entries that hold the metric
 
 
-def leaves(value: Any, name: str = "") -> Iterator[tuple[str, tuple[int, ...], float | None]]:
-    """The numeric leaves of a metrics value as (name, list indices, number); a null is (name, indices, None).
+def _numeric(key: str) -> bool:
+    try:
+        float(key)
+    except ValueError:
+        return False
+    return True
+
+
+def leaves(value: Any, name: str = "") -> Iterator[tuple[str, tuple[int | str, ...], float | None]]:
+    """The numeric leaves of a metrics value as (name, indices, number); a null is (name, indices, None).
 
     A list index is dropped from the name, so the blocks of a walk-forward are one metric, `blocks[].train_rows`,
-    and kept apart in the indices. Strings and booleans are left out: they are labels, not measurements.
+    and kept apart in the indices. So is the key of a table keyed by numbers, such as the turnover at each
+    partial-adjustment rate, which is one metric, `turnover_by_rate.*`. Strings and booleans are left out: they
+    are labels, not measurements.
     """
 
-    def walk(v: Any, path: str, idx: tuple[int, ...]) -> Iterator[tuple[str, tuple[int, ...], float | None]]:
-        if isinstance(v, dict):
+    def walk(v: Any, path: str, idx: tuple[int | str, ...]) -> Iterator[tuple[str, tuple[int | str, ...], float | None]]:
+        if isinstance(v, dict) and v and all(_numeric(str(k)) for k in v):
+            for k in sorted(v):
+                yield from walk(v[k], f"{path}.*", (*idx, str(k)))
+        elif isinstance(v, dict):
             for k in sorted(v):
                 yield from walk(v[k], f"{path}.{k}" if path else str(k), idx)
         elif isinstance(v, (list, tuple)):
@@ -107,6 +129,22 @@ def compare(earlier: Iterable[Mapping[str, Any]], later: Iterable[Mapping[str, A
     return [Difference(name, largest[name][0], largest[name][1], differing[name], compared[name]) for name in sorted(largest)]
 
 
+def data_dates(log: Iterable[Mapping[str, Any]]) -> set[tuple[str, str]]:
+    """The dates a log's configs took from the tables (`DATA_DATES`), as (key, date) pairs."""
+    return {(k, str(e["config"][k])) for e in log for k in DATA_DATES if e["config"].get(k) is not None}
+
+
+def shifted_dates(earlier: Iterable[Mapping[str, Any]], later: Iterable[Mapping[str, Any]]) -> str:
+    """A sentence naming the recorded dates on one side only, or "" when the two logs record the same ones."""
+    a, b = data_dates(earlier), data_dates(later)
+    if a == b:
+        return ""
+    return (
+        f" The dates the entries took from the tables differ, so the market ETF's sessions moved: {sorted(a - b)[:4]} only in the earlier, "
+        f"{sorted(b - a)[:4]} only in the later."
+    )
+
+
 def last_run(log: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """The entries of the last run that wrote any, a holdout read apart: one run's entries share `recorded_at`.
 
@@ -130,7 +168,10 @@ def label(config: Mapping[str, Any]) -> str:
     else:
         keys = ("kind", "signal", "lookback_days", "holding_days", "horizon", "vol_scaled", "fill", "cost_bps")
         parts = [f"{k}={config[k]}" for k in keys if config.get(k) is not None]
-    extra = [f"{k}={config[k]}" for k in ("rule", "forecast", "book_size", "cost_bps") if config.get(k) is not None and k != "name"]
+    extra = [f"{k}={config[k]}" for k in LABEL_KEYS if config.get(k) is not None]
+    commission = config.get("commission")
+    if isinstance(commission, Mapping) and commission.get("name"):
+        extra.append(f"commission={commission['name']}")
     return ", ".join(parts + [e for e in extra if e not in parts])
 
 
@@ -151,7 +192,8 @@ def phase_section(phase: str, earlier: list[Mapping[str, Any]], later: list[Mapp
         "|---|---|---|---|---|",
     ]
     for d in sorted(diffs, key=lambda d: (-d.largest, d.metric)):
-        lines.append(f"| `{d.metric}` | {_fmt(d.largest)} | {label(configs[d.config_id])} (`{d.config_id}`) | {d.entries_differing} | {d.entries_compared} |")
+        entry = f"{label(configs[d.config_id])} (`{d.config_id}`)" if d.largest else "—"
+        lines.append(f"| `{d.metric}` | {_fmt(d.largest)} | {entry} | {d.entries_differing} | {d.entries_compared} |")
     return "\n".join(lines) + "\n"
 
 
@@ -162,7 +204,8 @@ def report(sections: Mapping[str, tuple[list[Mapping[str, Any]], list[Mapping[st
         "",
         f"The experiment logs of phases 2 to 5 rebuilt from the snapshot of {later_snapshot}, against the published logs, from the snapshot of {earlier_snapshot}.",
         "Entries match by `config_id`. A difference is the absolute difference of a metric between the two entries; a metric that is null on one side only counts as `inf`.",
-        "Strings, such as a model's file and hash, are not compared.",
+        "Strings, such as a model's file and hash, are not compared. A metric keyed by a number, such as the turnover at each partial-adjustment rate, is one row, `.*`.",
+        "Where no entry differs, no entry is named.",
         "",
     ]
     return "\n".join(head) + "\n".join(phase_section(p, *sections[p]) + "\n" for p in sections)
@@ -198,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             phase_section(phase, earlier, later)
         except ValueError as err:
-            print(f"{phase}: {err}", file=sys.stderr)
+            print(f"{phase}: {err}.{shifted_dates(earlier, later)}", file=sys.stderr)
             return 1
         sections[phase] = (earlier, later)
     text = report(sections, earlier_snapshot, later_snapshot)
