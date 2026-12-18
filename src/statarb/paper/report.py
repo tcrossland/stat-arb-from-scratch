@@ -313,7 +313,8 @@ def _exposure_lines(d: Drift) -> list[str]:
     pair = d.live_exposure[["held_return", "market"]].dropna()
     unmatched = int(d.live_exposure["unmatched"].sum()) if "unmatched" in d.live_exposure else 0
     missing = (
-        f" {unmatched} held name-days have no column in the latest snapshot's tables; they count in the gross with no beta."
+        f" {unmatched} held {'name-day has' if unmatched == 1 else 'name-days have'} no column in the latest snapshot's tables; "
+        "they count in the gross with no beta."
         if unmatched else ""
     )
     return [(

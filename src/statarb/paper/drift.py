@@ -29,8 +29,8 @@ measures its strategy has (`measures_for`).
   fill day), the volatility of the return those exposures explain, split into
   market and sector parts, beside the book's own return before trading costs,
   and the correlation and regression beta of that return on the market ETF's
-  open-to-open return (`exposure_measures`). The reference path's books are measured the
-  same way.
+  open-to-open return (`exposure_measures`). The reference path's books are
+  measured the same way.
 - **Revisions.** Every daily snapshot's bars against the snapshot before it,
   over the dates both hold, both read with today's rules so that only the
   source's revisions show, listed by ticker and counted by date; and every
@@ -408,7 +408,8 @@ def live_exposures(frame: pd.DataFrame, panels: Panels) -> pd.DataFrame:
     days = pd.DatetimeIndex(sorted(frame[DATE].unique()))
     tickers = list(getattr(panels.plab.lab.grids, panels.plab.kind).tickers)
     wide = frame.pivot(index=DATE, columns=TICKER, values="held").reindex(index=days).fillna(0.0)
-    unmatched = (wide.drop(columns=[t for t in wide.columns if t in set(tickers)]) != 0).sum(axis=1)
+    known = set(tickers)
+    unmatched = (wide.drop(columns=[t for t in wide.columns if t in known]) != 0).sum(axis=1)
     positions = panels.dates.get_indexer(days)
     if (positions < 0).any():
         raise ValueError(f"ledger days missing from the tables: {list(days[positions < 0].date)}")
