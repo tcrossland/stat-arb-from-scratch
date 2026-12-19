@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from statarb.data import cache
 from statarb.data.schema import BAR_COLUMNS, normalise_bars
 from statarb.data.sources import PriceBasis
 from statarb.factors.pca import PcaFactorModel, PcaModelConfig
+from statarb.io import write_parquet
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -275,3 +278,23 @@ PCA = PcaModelConfig(factors=3, window_days=60, min_observations=45)
 
 def model_b(returns: pd.DataFrame, stocks: list[str]) -> pd.DataFrame:
     return PcaFactorModel(PCA).residuals(returns, pd.DataFrame(), stocks, MARKET_CAL)
+
+
+def daily_snapshot(raw: Path, name: str, bars: dict[str, pd.DataFrame], end: str) -> None:
+    """A complete raw snapshot of the synthetic source, as the daily job writes one: a parquet file per ticker and a manifest."""
+    path = raw / "synthetic" / name
+    path.mkdir(parents=True)
+    for ticker, frame in bars.items():
+        write_parquet(frame, path / f"{ticker}.parquet", ["date"])
+    (path / cache.MANIFEST).write_text(json.dumps({"end_exclusive": end, "failed": {"ZZZ": "no data"}}))
+
+
+def flat_bars(dates: pd.DatetimeIndex, close, split: float = 1.0) -> pd.DataFrame:
+    """Raw bars whose open, high, low and close are all `close`, with a split ratio of `split` on the last day."""
+    n = len(dates)
+    return pd.DataFrame(
+        {
+            "date": dates, "open": close, "high": close, "low": close, "close": close,
+            "volume": 1e6, "cash": 0.0, "split_ratio": [1.0] * (n - 1) + [split],
+        }
+    )

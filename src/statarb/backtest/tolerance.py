@@ -16,7 +16,7 @@ reports compare them.
 The runner reads the published logs and the rebuilt ones for phases 2 to 5, and the two snapshots and
 those between them from the raw store, and writes `reports/tolerance/<later snapshot>.md`: a table per
 phase and the attribution, statistics only. Run it with
-`STATARB_CONFIG_OVERLAY=config/tolerance` set, after the six runners have been run under the same overlay.
+`STATARB_CONFIG_OVERLAY=config/tolerance` set, after the seven runners of the rebuild have been run under the same overlay.
 
     STATARB_CONFIG_OVERLAY=config/tolerance uv run python -m statarb.backtest.tolerance
 """
@@ -26,7 +26,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -87,9 +87,10 @@ class Attribution:
     whole: pd.DataFrame             # `changes_by_date` rows of the dates rewritten whole
     scattered: pd.DataFrame         # `changes_by_date` rows of every other date with a changed bar
     pairs: int                      # pairs of consecutive daily snapshots in the chain
-    chain_rows: int                 # distinct bars (ticker and date) any pair changed
+    chain_rows: int                 # distinct bars any pair changed, on the tickers and dates both snapshots hold
     found_in_chain: int             # bars that differ between the two snapshots and that a pair changed
-    undone: int                     # bars a pair changed that no longer differ: a later snapshot changed them back
+    undone: int                     # bars a pair changed, on those tickers and dates, that no longer differ
+    after_end: int                  # bars a pair changed on those tickers after the earlier snapshot ends
 
 
 def _numeric(key: str) -> bool:
@@ -204,26 +205,35 @@ def _bar_keys(bars: pd.DataFrame) -> set[tuple[str, pd.Timestamp]]:
     return set(zip(bars[TICKER], pd.to_datetime(bars[DATE]), strict=True))
 
 
-def attribute(direct: pd.DataFrame, chain: list[pd.DataFrame], tickers: int, share: float = WHOLE_DATE_SHARE) -> Attribution:
+def attribute(
+    direct: pd.DataFrame, chain: list[pd.DataFrame], tickers: Collection[str], end: pd.Timestamp, share: float = WHOLE_DATE_SHARE
+) -> Attribution:
     """Split `direct`, the `bar_changes` between two snapshots, into dates rewritten whole and scattered rows,
     and check it against `chain`, the `bar_changes` of each pair of consecutive snapshots between them.
 
+    `tickers` are those both snapshots hold, and `end` is the earlier snapshot's `end_exclusive`: `direct`
+    compares only bars of those tickers before it. The chain is checked on the same bars. Its later pairs
+    also compare sessions after `end`, which `direct` cannot hold; they are counted apart, in `after_end`.
+
     A date is rewritten whole when its changed bars number at least `share` of `tickers`. A bar a pair
-    changed and a later pair changed back is in the chain but not in `direct`; a bar in `direct` but in no
-    pair would mean the chain missed a revision.
+    changed and a later pair changed back is in the chain but not in `direct`. A bar in `direct` but in no
+    pair is one the chain skipped: a snapshot between them lacked the ticker or failed it on a rule.
     """
     by_date = changes_by_date(direct)
-    whole = by_date["rows"] >= share * tickers
+    whole = by_date["rows"] >= share * len(tickers)
     keys = _bar_keys(direct)
-    chained = set().union(*(_bar_keys(b) for b in chain))
+    held = set(tickers)
+    chained = {k for k in set().union(*(_bar_keys(b) for b in chain)) if k[0] in held}
+    within = {k for k in chained if k[1] < end}
     return Attribution(
-        tickers=tickers,
+        tickers=len(held),
         whole=by_date[whole].reset_index(drop=True),
         scattered=by_date[~whole].reset_index(drop=True),
         pairs=len(chain),
-        chain_rows=len(chained),
-        found_in_chain=len(keys & chained),
-        undone=len(chained - keys),
+        chain_rows=len(within),
+        found_in_chain=len(keys & within),
+        undone=len(within - keys),
+        after_end=len(chained - within),
     )
 
 
@@ -232,10 +242,11 @@ def snapshot_attribution(raw_root: Path, source: str, earlier: str, later: str, 
     old, new = raw_root / source / earlier, raw_root / source / later
     for path in (old, new):
         if not cache.is_complete(path):
-            raise FileNotFoundError(f"{path} is missing or incomplete")
+            raise FileNotFoundError(f"the {source} snapshot of {path.name} is missing or incomplete")
     chain = [bar_changes(a, b, rules) for a, b in snapshot_pairs(raw_root, source, earlier) if b.name <= later]
-    tickers = len(set(PriceSnapshot.open(old).tickers()) & set(PriceSnapshot.open(new).tickers()))
-    return attribute(bar_changes(old, new, rules), chain, tickers)
+    first = PriceSnapshot.open(old)
+    tickers = set(first.tickers()) & set(PriceSnapshot.open(new).tickers())
+    return attribute(bar_changes(old, new, rules), chain, tickers, pd.Timestamp(first.manifest["end_exclusive"]))
 
 
 def snapshots(log: Iterable[Mapping[str, Any]]) -> set[str]:
@@ -278,24 +289,36 @@ def phase_section(phase: str, earlier: list[Mapping[str, Any]], later: list[Mapp
     return "\n".join(lines) + "\n"
 
 
+def _n(count: int, noun: str) -> str:
+    """A count and its noun, singular for one: `_n(1, "bar")` is "1 bar"."""
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _verb(count: int, one: str, many: str) -> str:
+    return one if count == 1 else many
+
+
 def attribution_section(a: Attribution, earlier_snapshot: str, later_snapshot: str) -> str:
     """The report's attribution: counts and dates only."""
     whole_rows, scattered_rows = int(a.whole["rows"].sum()), int(a.scattered["rows"].sum())
-    total = whole_rows + scattered_rows
+    total, closes = whole_rows + scattered_rows, int(a.scattered["close"].sum())
     lines = [
         "## Attribution",
         "",
         (
             f"The bars of the snapshot of {later_snapshot} that differ from those of {earlier_snapshot} on the dates both hold, "
-            f"read with today's rules as the drift report reads them. {a.tickers} tickers are in both."
+            f"read with today's rules as the drift report reads them. {_n(a.tickers, 'ticker')} {_verb(a.tickers, 'is', 'are')} in both."
         ),
         "",
-        f"- {total} bars on {len(a.whole) + len(a.scattered)} dates differ.",
+        f"- {_n(total, 'bar')} on {_n(len(a.whole) + len(a.scattered), 'date')} {_verb(total, 'differs', 'differ')}.",
         (
-            f"- {len(a.whole)} dates were rewritten whole, {whole_rows} bars: a date counts as whole when at least "
-            f"{WHOLE_DATE_SHARE:.0%} of the tickers in both changed a bar on it."
+            f"- {_n(len(a.whole), 'date')} {_verb(len(a.whole), 'was', 'were')} rewritten whole, {_n(whole_rows, 'bar')}: "
+            f"a date counts as whole when at least {WHOLE_DATE_SHARE:.0%} of the tickers in both changed a bar on it."
         ),
-        f"- The other {scattered_rows} bars are scattered over {len(a.scattered)} dates. {int(a.scattered['close'].sum())} of them change the close.",
+        (
+            f"- The other {_n(scattered_rows, 'bar')} {_verb(scattered_rows, 'is', 'are')} scattered over {_n(len(a.scattered), 'date')}. "
+            f"{closes} of them {_verb(closes, 'changes', 'change')} the close."
+        ),
         "",
     ]
     if len(a.whole):
@@ -309,11 +332,19 @@ def attribution_section(a: Attribution, earlier_snapshot: str, later_snapshot: s
             lines.append(f"| {pd.Timestamp(r.date):%Y-%m-%d} | {r.rows} | " + " | ".join(str(getattr(r, f)) for f in COUNTED_FIELDS) + " |")
         lines.append("")
     missed = total - a.found_in_chain
+    skipped = (
+        f", and {missed} {_verb(missed, 'is', 'are')} not: a snapshot between them lacked the ticker or failed it on a rule, "
+        "so its pairs skipped it"
+    )
     lines += [
-        f"The {a.pairs} pairs of daily snapshots between them, each against the one before as the drift reports compare them, "
-        f"changed {a.chain_rows} distinct bars. {a.found_in_chain} of the {total} bars that differ overall are among them"
-        + (f", and {missed} are not, which the chain should have caught." if missed else ".")
-        + f" {a.undone} bars a pair changed no longer differ: a later snapshot changed them back.",
+        f"The {_n(a.pairs, 'pair')} of daily snapshots between them, each against the one before as the drift reports compare them, "
+        f"changed {_n(a.chain_rows, 'distinct bar')} on the tickers and dates both snapshots hold. "
+        f"Of the bars that differ overall, {a.found_in_chain} {_verb(a.found_in_chain, 'is', 'are')} among them"
+        + (skipped if missed else "")
+        + f". {_n(a.undone, 'bar')} a pair changed {_verb(a.undone, 'no longer differs', 'no longer differ')}: "
+        f"a later snapshot changed {_verb(a.undone, 'it', 'them')} back. "
+        f"The pairs also changed {_n(a.after_end, 'bar')} on sessions after the snapshot of {earlier_snapshot} ends, "
+        "which this comparison does not cover.",
         "",
     ]
     return "\n".join(lines)

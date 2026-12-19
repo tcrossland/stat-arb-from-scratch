@@ -9,7 +9,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from helpers import MARKET_ETFS, em_dash_breaches, synthetic_market
+from helpers import (
+    MARKET_ETFS,
+    daily_snapshot,
+    em_dash_breaches,
+    flat_bars,
+    synthetic_market,
+)
 from statarb.backtest import experiments, tolerance
 from statarb.backtest.tolerance import (
     attribute,
@@ -25,7 +31,6 @@ from statarb.models.run import development_tables
 from statarb.paper.config import backtest_last
 from statarb.paper.drift import BAR_CHANGE_COLUMNS, BAR_FIELDS
 from statarb.signals.tables import TABLES, load_tables
-from test_paper_drift import _bars, _snapshot
 
 OVERLAY = "config/tolerance"
 NOW = dt.datetime(2026, 12, 20, tzinfo=dt.UTC)
@@ -158,41 +163,54 @@ def test_a_whole_date_rewrite_is_told_from_scattered_rows_and_checked_against_th
         ("AAA", "2021-06-01", "close"), ("DDD", "2022-03-01", "volume"),
     )
     chain = [
-        _changed(("AAA", "2020-01-02", "volume"), ("BBB", "2020-01-02", "volume"), ("DDD", "2023-05-05", "close")),
-        _changed(("CCC", "2020-01-02", "high"), ("AAA", "2021-06-01", "close"), ("DDD", "2022-03-01", "volume"), ("DDD", "2023-05-05", "close")),
+        _changed(
+            ("AAA", "2020-01-02", "volume"), ("BBB", "2020-01-02", "volume"),
+            ("DDD", "2021-09-01", "close"),                                      # changed here, changed back below
+            ("EEE", "2020-01-02", "volume"),                                     # a ticker the earlier snapshot lacks
+        ),
+        _changed(
+            ("CCC", "2020-01-02", "high"), ("AAA", "2021-06-01", "close"), ("DDD", "2022-03-01", "volume"),
+            ("DDD", "2021-09-01", "close"),
+            ("AAA", "2023-02-01", "volume"),                                     # a session after the earlier snapshot ends
+        ),
     ]
-    a = attribute(direct, chain, tickers=4)
+    tickers, end = {"AAA", "BBB", "CCC", "DDD"}, pd.Timestamp("2023-01-01")
+    a = attribute(direct, chain, tickers, end)
     assert list(a.whole["date"]) == [pd.Timestamp("2020-01-02")] and a.whole.loc[0, "rows"] == 3
     assert a.whole.loc[0, "volume"] == 2 and a.whole.loc[0, "high"] == 1
     assert list(a.scattered["rows"]) == [1, 1] and int(a.scattered["close"].sum()) == 1
-    assert (a.pairs, a.chain_rows, a.found_in_chain, a.undone) == (2, 6, 5, 1)   # DDD on 2023-05-05 changed, then changed back
-    assert attribute(direct, chain, tickers=7).whole.empty                         # 3 of 7 is under half
+    assert (a.tickers, a.pairs, a.chain_rows, a.found_in_chain, a.undone, a.after_end) == (4, 2, 6, 5, 1, 1)
+    assert attribute(direct, chain, tickers | {"EEE", "FFF", "GGG"}, end).whole.empty   # 3 of 7 is under half
 
     text = attribution_section(a, "2026-11-16", "2026-12-15")
     assert "- 5 bars on 3 dates differ." in text and "| 2020-01-02 | 3 | 0 | 1 | 0 | 0 | 2 |" in text
-    assert "5 of the 5 bars that differ overall are among them. 1 bars" in text
-    missed = attribution_section(attribute(direct, chain[:1], tickers=4), "2026-11-16", "2026-12-15")
-    assert "and 3 are not, which the chain should have caught" in missed
+    assert "Of the bars that differ overall, 5 are among them. 1 bar a pair changed no longer differs: a later snapshot changed it back." in text
+    assert "The pairs also changed 1 bar on sessions after the snapshot of 2026-11-16 ends" in text
+    missed = attribution_section(attribute(direct, chain[:1], tickers, end), "2026-11-16", "2026-12-15")
+    assert "and 3 are not: a snapshot between them lacked the ticker or failed it on a rule" in missed
     assert not em_dash_breaches(text)
 
 
 def test_the_attribution_reads_the_two_snapshots_and_the_chain_between_them_only(tmp_path) -> None:
-    raw, days = tmp_path / "raw", pd.bdate_range("2026-11-02", periods=5)
-    base = np.array([10.0, 11.0, 12.0, 13.0, 14.0])
-    first = {t: _bars(days, base) for t in ("AAA", "BBB", "CCC")}
-    second = {t: f.copy() for t, f in first.items()}
+    raw, days = tmp_path / "raw", pd.bdate_range("2026-11-02", periods=6)
+    base = np.array([10.0, 11.0, 12.0, 13.0, 14.0, 15.0])
+    first = {t: flat_bars(days[:5], base[:5]) for t in ("AAA", "BBB", "CCC")}          # ends before days[5]
+    second = {t: flat_bars(days, base) for t in first}
     for frame in second.values():
         frame.loc[1, "volume"] = 2e6                                             # a whole date rewritten
+    second["CCC"].loc[2, "close"] = 12.5                                         # changed here, changed back in `third`
     third = {t: f.copy() for t, f in second.items()}
     third["BBB"].loc[3, "close"] = 13.5                                          # one of three: scattered
+    third["CCC"].loc[2, "close"] = 12.0
+    third["AAA"].loc[5, "volume"] = 3e6                                          # a session the first snapshot lacks
     after = {t: f.copy() for t, f in third.items()}
     after["AAA"].loc[4, "close"] = 15.0                                         # after the later snapshot: not read
     for name, bars in (("2026-11-09", first), ("2026-11-10", second), ("2026-11-11", third), ("2026-11-12", after)):
-        _snapshot(raw, name, bars, name)
+        daily_snapshot(raw, name, bars, str((pd.Timestamp(bars["AAA"]["date"].max()) + pd.Timedelta(days=1)).date()))
     a = snapshot_attribution(raw, "synthetic", "2026-11-09", "2026-11-11", None)
     assert a.tickers == 3 and list(a.whole["date"]) == [days[1]] and list(a.scattered["date"]) == [days[3]]
-    assert (a.pairs, a.chain_rows, a.found_in_chain, a.undone) == (2, 4, 4, 0)
-    with pytest.raises(FileNotFoundError):
+    assert (a.pairs, a.chain_rows, a.found_in_chain, a.undone, a.after_end) == (2, 5, 4, 1, 1)
+    with pytest.raises(FileNotFoundError, match="the synthetic snapshot of 2026-11-13 is missing"):
         snapshot_attribution(raw, "synthetic", "2026-11-09", "2026-11-13", None)
 
 
@@ -206,7 +224,7 @@ def root(tmp_path, monkeypatch):
         '[source]\nsnapshot = "2026-12-15"\n[paths]\nreports = "rebuilt"\n'
     )
     monkeypatch.setattr(tolerance, "repo_root", lambda: tmp_path)
-    monkeypatch.setattr(tolerance, "snapshot_attribution", lambda *args: attribute(_changed(("AAA", "2020-01-02", "volume")), [], tickers=3))
+    monkeypatch.setattr(tolerance, "snapshot_attribution", lambda *args: attribute(_changed(("AAA", "2020-01-02", "volume")), [], {"AAA", "BBB", "CCC"}, pd.Timestamp("2026-11-16")))
     monkeypatch.setenv(OVERLAY_ENV, OVERLAY)
     return tmp_path
 
@@ -223,7 +241,7 @@ def test_the_runner_writes_the_report_named_for_the_later_snapshot(root) -> None
     text = (root / "reports" / "tolerance" / "2026-12-15.md").read_text()
     assert all(f"## {p}" in text for p in tolerance.PHASES)
     assert "| `sharpe` | 0.25 |" in text
-    assert "## Attribution" in text and "- 1 bars on 1 dates differ." in text
+    assert "## Attribution" in text and "- 1 bar on 1 date differs." in text
 
 
 def test_without_the_snapshots_the_report_says_the_attribution_was_not_measured(root, tmp_path, monkeypatch, capsys) -> None:
