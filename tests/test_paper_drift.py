@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from helpers import MARKET_CAL, em_dash_breaches
+from helpers import MARKET_CAL, daily_snapshot, em_dash_breaches, flat_bars
 from runner_helpers import market_long, market_settings
 from statarb.config import OVERLAY_ENV, repo_root
-from statarb.data import cache
-from statarb.io import write_parquet
 from statarb.paper import drift, ledger, report
 from statarb.paper.config import TRAILING
 from statarb.paper.day import (
@@ -249,34 +246,16 @@ def test_the_ledgers_exposures_equal_the_backtests_and_an_etf_counts_as_model_a_
 # Revisions -----------------------------------------------------------------------------------------
 
 
-def _snapshot(raw, name, bars: dict[str, pd.DataFrame], end: str) -> None:
-    path = raw / "synthetic" / name
-    path.mkdir(parents=True)
-    for ticker, frame in bars.items():
-        write_parquet(frame, path / f"{ticker}.parquet", ["date"])
-    (path / cache.MANIFEST).write_text(json.dumps({"end_exclusive": end, "failed": {"ZZZ": "no data"}}))
-
-
-def _bars(dates, close, split=1.0) -> pd.DataFrame:
-    n = len(dates)
-    return pd.DataFrame(
-        {
-            "date": dates, "open": close, "high": close, "low": close, "close": close,
-            "volume": 1e6, "cash": 0.0, "split_ratio": [1.0] * (n - 1) + [split],
-        }
-    )
-
-
 def test_bar_changes_find_revisions_and_new_splits(tmp_path) -> None:
     raw = tmp_path / "raw"
     old_days, new_days = pd.bdate_range("2026-11-02", periods=5), pd.bdate_range("2026-11-02", periods=6)
     base = np.array([10.0, 11.0, 12.0, 13.0, 14.0])
-    _snapshot(raw, "2026-11-09", {"AAA": _bars(old_days, base), "BBB": _bars(old_days, base), "CCC": _bars(old_days, base)}, "2026-11-09")
+    daily_snapshot(raw, "2026-11-09", {"AAA": flat_bars(old_days, base), "BBB": flat_bars(old_days, base), "CCC": flat_bars(old_days, base)}, "2026-11-09")
     revised = np.append(base, 15.0)
     revised[2] = 12.5                                                      # the source revised one close
-    _snapshot(
+    daily_snapshot(
         raw, "2026-11-10",
-        {"AAA": _bars(new_days, np.append(base, 15.0)), "BBB": _bars(new_days, revised), "CCC": _bars(new_days, np.append(base / 2, 7.5), split=2.0)},
+        {"AAA": flat_bars(new_days, np.append(base, 15.0)), "BBB": flat_bars(new_days, revised), "CCC": flat_bars(new_days, np.append(base / 2, 7.5), split=2.0)},
         "2026-11-10",
     )
     pairs = drift.snapshot_pairs(raw, "synthetic", "2026-11-09")
@@ -299,15 +278,15 @@ def _revised(tmp_path) -> pd.DataFrame:
     """The changed bars between two snapshots: every volume revised on one date, then a close, a high and a cash amount
     on a date each."""
     raw, base = tmp_path / "raw", np.array([10.0, 11.0, 12.0, 13.0, 14.0])
-    old = {t: _bars(REVISED_DAYS, base) for t in ("AAA", "BBB", "CCC")}
+    old = {t: flat_bars(REVISED_DAYS, base) for t in ("AAA", "BBB", "CCC")}
     new = {t: frame.copy() for t, frame in old.items()}
     for frame in new.values():
         frame.loc[1, "volume"] = 2e6
     new["AAA"].loc[2, "close"] = 12.5
     new["BBB"].loc[3, "high"] = 13.5
     new["CCC"].loc[4, "cash"] = 0.1
-    _snapshot(raw, "2026-11-09", old, "2026-11-09")
-    _snapshot(raw, "2026-11-10", new, "2026-11-10")
+    daily_snapshot(raw, "2026-11-09", old, "2026-11-09")
+    daily_snapshot(raw, "2026-11-10", new, "2026-11-10")
     return drift.bar_changes(*drift.snapshot_pairs(raw, "synthetic", "2026-11-09")[0])
 
 
