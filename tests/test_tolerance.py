@@ -25,6 +25,8 @@ from statarb.backtest.tolerance import (
     snapshot_attribution,
 )
 from statarb.config import OVERLAY_ENV, load_config, repo_root, resolve_path
+from statarb.data.alpaca import RuleError
+from statarb.data.snapshot import PriceSnapshot
 from statarb.io import write_parquet
 from statarb.models.config import load_models_config
 from statarb.models.run import development_tables
@@ -184,10 +186,10 @@ def test_a_whole_date_rewrite_is_told_from_scattered_rows_and_checked_against_th
 
     text = attribution_section(a, "2026-11-16", "2026-12-15")
     assert "- 5 bars on 3 dates differ." in text and "| 2020-01-02 | 3 | 0 | 1 | 0 | 0 | 2 |" in text
-    assert "Of the bars that differ overall, 5 are among them. 1 bar a pair changed no longer differs: a later snapshot changed it back." in text
+    assert "All 5 bars that differ overall are among them. 1 bar a pair changed no longer differs: a later snapshot changed it back." in text
     assert "The pairs also changed 1 bar on sessions after the snapshot of 2026-11-16 ends" in text
     missed = attribution_section(attribute(direct, chain[:1], tickers, end), "2026-11-16", "2026-12-15")
-    assert "and 3 are not: a snapshot between them lacked the ticker or failed it on a rule" in missed
+    assert "Of the 5 bars that differ overall, 2 are among them, and 3 are not: a snapshot between them lacked the ticker" in missed
     assert not em_dash_breaches(text)
 
 
@@ -212,6 +214,30 @@ def test_the_attribution_reads_the_two_snapshots_and_the_chain_between_them_only
     assert (a.pairs, a.chain_rows, a.found_in_chain, a.undone, a.after_end) == (2, 5, 4, 1, 1)
     with pytest.raises(FileNotFoundError, match="the synthetic snapshot of 2026-11-13 is missing"):
         snapshot_attribution(raw, "synthetic", "2026-11-09", "2026-11-13", None)
+
+
+def test_a_ticker_failing_a_rule_in_either_snapshot_is_left_out_of_the_chain_too(tmp_path, monkeypatch) -> None:
+    # `bar_changes` skips a ticker that fails a rule in either snapshot it compares, so the direct comparison
+    # never reads CCC; its changes between the two must not count as changed back.
+    raw, days = tmp_path / "raw", pd.bdate_range("2026-11-02", periods=5)
+    base = np.array([10.0, 11.0, 12.0, 13.0, 14.0])
+    first = {t: flat_bars(days, base) for t in ("AAA", "BBB", "CCC")}
+    second = {t: f.copy() for t, f in first.items()}
+    third = {t: f.copy() for t, f in second.items()}
+    third["CCC"].loc[2, "close"] = 12.5
+    for name, bars in (("2026-11-09", first), ("2026-11-10", second), ("2026-11-11", third)):
+        daily_snapshot(raw, name, bars, "2026-11-09")
+    read = PriceSnapshot.bars
+
+    def bars(self, ticker, rules):
+        if self.path.name == "2026-11-09" and ticker == "CCC":
+            raise RuleError("fails a rule in the earlier snapshot only")
+        return read(self, ticker, rules)
+
+    monkeypatch.setattr(PriceSnapshot, "bars", bars)
+    a = snapshot_attribution(raw, "synthetic", "2026-11-09", "2026-11-11", None)
+    assert a.tickers == 2
+    assert (a.pairs, a.chain_rows, a.found_in_chain, a.undone, a.after_end) == (2, 0, 0, 0, 0)
 
 
 # The runner -------------------------------------------------------------------
@@ -242,6 +268,7 @@ def test_the_runner_writes_the_report_named_for_the_later_snapshot(root) -> None
     assert all(f"## {p}" in text for p in tolerance.PHASES)
     assert "| `sharpe` | 0.25 |" in text
     assert "## Attribution" in text and "- 1 bar on 1 date differs." in text
+    assert "Of the 1 bar that differs overall, 0 are among them, and 1 is not" in text and "No bar a pair changed was changed back." in text
 
 
 def test_without_the_snapshots_the_report_says_the_attribution_was_not_measured(root, tmp_path, monkeypatch, capsys) -> None:

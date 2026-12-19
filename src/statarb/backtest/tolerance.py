@@ -83,7 +83,7 @@ class Difference:
 class Attribution:
     """The bars that differ between two snapshots, by date, and the same bars in the daily snapshots between them."""
 
-    tickers: int                    # tickers both snapshots hold
+    tickers: int                    # tickers both snapshots hold and pass the rules in, the ones `bar_changes` compares
     whole: pd.DataFrame             # `changes_by_date` rows of the dates rewritten whole
     scattered: pd.DataFrame         # `changes_by_date` rows of every other date with a changed bar
     pairs: int                      # pairs of consecutive daily snapshots in the chain
@@ -211,8 +211,8 @@ def attribute(
     """Split `direct`, the `bar_changes` between two snapshots, into dates rewritten whole and scattered rows,
     and check it against `chain`, the `bar_changes` of each pair of consecutive snapshots between them.
 
-    `tickers` are those both snapshots hold, and `end` is the earlier snapshot's `end_exclusive`: `direct`
-    compares only bars of those tickers before it. The chain is checked on the same bars. Its later pairs
+    `tickers` are those both snapshots hold and pass the rules in, and `end` is the earlier snapshot's
+    `end_exclusive`: `direct` compares only bars of those tickers before it. The chain is checked on the same bars. Its later pairs
     also compare sessions after `end`, which `direct` cannot hold; they are counted apart, in `after_end`.
 
     A date is rewritten whole when its changed bars number at least `share` of `tickers`. A bar a pair
@@ -244,9 +244,15 @@ def snapshot_attribution(raw_root: Path, source: str, earlier: str, later: str, 
         if not cache.is_complete(path):
             raise FileNotFoundError(f"the {source} snapshot of {path.name} is missing or incomplete")
     chain = [bar_changes(a, b, rules) for a, b in snapshot_pairs(raw_root, source, earlier) if b.name <= later]
-    first = PriceSnapshot.open(old)
-    tickers = set(first.tickers()) & set(PriceSnapshot.open(new).tickers())
+    first, last = PriceSnapshot.open(old), PriceSnapshot.open(new)
+    tickers = _compared(first, rules) & _compared(last, rules)
     return attribute(bar_changes(old, new, rules), chain, tickers, pd.Timestamp(first.manifest["end_exclusive"]))
+
+
+def _compared(snap: PriceSnapshot, rules: Rules | None) -> set[str]:
+    """The tickers of a snapshot that `bar_changes` reads: every one but those failing a rule."""
+    _, failed = snap.read_all(rules)
+    return set(snap.tickers()) - set(failed)
 
 
 def snapshots(log: Iterable[Mapping[str, Any]]) -> set[str]:
@@ -307,7 +313,7 @@ def attribution_section(a: Attribution, earlier_snapshot: str, later_snapshot: s
         "",
         (
             f"The bars of the snapshot of {later_snapshot} that differ from those of {earlier_snapshot} on the dates both hold, "
-            f"read with today's rules as the drift report reads them. {_n(a.tickers, 'ticker')} {_verb(a.tickers, 'is', 'are')} in both."
+            f"read with today's rules as the drift report reads them. {_n(a.tickers, 'ticker')} {_verb(a.tickers, 'is', 'are')} in both and pass the rules in both."
         ),
         "",
         f"- {_n(total, 'bar')} on {_n(len(a.whole) + len(a.scattered), 'date')} {_verb(total, 'differs', 'differ')}.",
@@ -332,19 +338,26 @@ def attribution_section(a: Attribution, earlier_snapshot: str, later_snapshot: s
             lines.append(f"| {pd.Timestamp(r.date):%Y-%m-%d} | {r.rows} | " + " | ".join(str(getattr(r, f)) for f in COUNTED_FIELDS) + " |")
         lines.append("")
     missed = total - a.found_in_chain
-    skipped = (
-        f", and {missed} {_verb(missed, 'is', 'are')} not: a snapshot between them lacked the ticker or failed it on a rule, "
-        "so its pairs skipped it"
-    )
+    if not missed:
+        found = f"{'The one bar' if total == 1 else f'All {total} bars'} that {_verb(total, 'differs', 'differ')} overall {_verb(total, 'is', 'are')} among them."
+    else:
+        found = (
+            f"Of the {_n(total, 'bar')} that {_verb(total, 'differs', 'differ')} overall, {a.found_in_chain} {_verb(a.found_in_chain, 'is', 'are')} "
+            f"among them, and {missed} {_verb(missed, 'is', 'are')} not: a snapshot between them lacked the ticker or failed it on a rule, "
+            "so its pairs skipped it."
+        )
+    if a.undone:
+        undone = (
+            f"{_n(a.undone, 'bar')} a pair changed {_verb(a.undone, 'no longer differs', 'no longer differ')}: "
+            f"a later snapshot changed {_verb(a.undone, 'it', 'them')} back."
+        )
+    else:
+        undone = "No bar a pair changed was changed back."
     lines += [
-        f"The {_n(a.pairs, 'pair')} of daily snapshots between them, each against the one before as the drift reports compare them, "
-        f"changed {_n(a.chain_rows, 'distinct bar')} on the tickers and dates both snapshots hold. "
-        f"Of the bars that differ overall, {a.found_in_chain} {_verb(a.found_in_chain, 'is', 'are')} among them"
-        + (skipped if missed else "")
-        + f". {_n(a.undone, 'bar')} a pair changed {_verb(a.undone, 'no longer differs', 'no longer differ')}: "
-        f"a later snapshot changed {_verb(a.undone, 'it', 'them')} back. "
+        (f"The {_n(a.pairs, 'pair')} of daily snapshots between them, each against the one before as the drift reports compare them, "
+        f"changed {_n(a.chain_rows, 'distinct bar')} on the tickers and dates both snapshots compare. {found} {undone} "
         f"The pairs also changed {_n(a.after_end, 'bar')} on sessions after the snapshot of {earlier_snapshot} ends, "
-        "which this comparison does not cover.",
+        "which this comparison does not cover."),
         "",
     ]
     return "\n".join(lines)
