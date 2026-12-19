@@ -8,8 +8,14 @@ match only while the later snapshot holds the same sessions; where they differ, 
 returns the largest absolute difference, the entry it falls on and the number of entries that differ at
 all. An entry on one side only, or a log that holds a `config_id` twice, raises.
 
-The runner reads the published logs and the rebuilt ones for phases 2 to 5 and writes
-`reports/tolerance/<later snapshot>.md`: a table per phase, statistics only. Run it with
+`attribute` is a pure function of the bars that differ between the two price snapshots
+(`statarb.paper.drift.bar_changes`): it splits them into dates rewritten whole and scattered rows, and
+checks them against the daily snapshots between the two, each against the one before, as the drift
+reports compare them.
+
+The runner reads the published logs and the rebuilt ones for phases 2 to 5, and the two snapshots and
+those between them from the raw store, and writes `reports/tolerance/<later snapshot>.md`: a table per
+phase and the attribution, statistics only. Run it with
 `STATARB_CONFIG_OVERLAY=config/tolerance` set, after the six runners have been run under the same overlay.
 
     STATARB_CONFIG_OVERLAY=config/tolerance uv run python -m statarb.backtest.tolerance
@@ -22,11 +28,32 @@ import math
 import sys
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+import pandas as pd
 
 from statarb.backtest.experiments import read
 from statarb.backtest.trials import HOLDOUT_KINDS
-from statarb.config import OVERLAY_ENV, load_config, overlay, repo_root, resolve_path
+from statarb.config import (
+    OVERLAY_ENV,
+    load_config,
+    overlay,
+    raw_store,
+    repo_root,
+    resolve_path,
+)
+from statarb.data import cache
+from statarb.data.alpaca import Rules
+from statarb.data.build import price_rules
+from statarb.data.schema import DATE, TICKER
+from statarb.data.snapshot import PriceSnapshot
+from statarb.paper.drift import (
+    COUNTED_FIELDS,
+    bar_changes,
+    changes_by_date,
+    snapshot_pairs,
+)
 
 PHASES = ("phase-02", "phase-03", "phase-04", "phase-05")
 
@@ -36,6 +63,9 @@ DATA_DATES = ("first_date", "last_date", "development_end")
 
 # Configuration keys a row's label shows beside the name, as `key=value`, so entries of one name can be told apart.
 LABEL_KEYS = ("rule", "forecast", "book_size", "cost_bps", "source", "spread", "impact_coefficient", "no_trade_zone")
+
+# A date counts as rewritten whole when at least this share of the tickers both snapshots hold changed a bar on it.
+WHOLE_DATE_SHARE = 0.5
 
 
 @dataclass(frozen=True)
@@ -47,6 +77,19 @@ class Difference:
     config_id: str                  # the entry it falls on (the first in the earlier log's order on a tie; any entry when 0)
     entries_differing: int          # entries where the metric differs at all
     entries_compared: int           # entries that hold the metric
+
+
+@dataclass(frozen=True)
+class Attribution:
+    """The bars that differ between two snapshots, by date, and the same bars in the daily snapshots between them."""
+
+    tickers: int                    # tickers both snapshots hold
+    whole: pd.DataFrame             # `changes_by_date` rows of the dates rewritten whole
+    scattered: pd.DataFrame         # `changes_by_date` rows of every other date with a changed bar
+    pairs: int                      # pairs of consecutive daily snapshots in the chain
+    chain_rows: int                 # distinct bars (ticker and date) any pair changed
+    found_in_chain: int             # bars that differ between the two snapshots and that a pair changed
+    undone: int                     # bars a pair changed that no longer differ: a later snapshot changed them back
 
 
 def _numeric(key: str) -> bool:
@@ -157,6 +200,44 @@ def last_run(log: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return [e for e in development if e["recorded_at"] == newest]
 
 
+def _bar_keys(bars: pd.DataFrame) -> set[tuple[str, pd.Timestamp]]:
+    return set(zip(bars[TICKER], pd.to_datetime(bars[DATE]), strict=True))
+
+
+def attribute(direct: pd.DataFrame, chain: list[pd.DataFrame], tickers: int, share: float = WHOLE_DATE_SHARE) -> Attribution:
+    """Split `direct`, the `bar_changes` between two snapshots, into dates rewritten whole and scattered rows,
+    and check it against `chain`, the `bar_changes` of each pair of consecutive snapshots between them.
+
+    A date is rewritten whole when its changed bars number at least `share` of `tickers`. A bar a pair
+    changed and a later pair changed back is in the chain but not in `direct`; a bar in `direct` but in no
+    pair would mean the chain missed a revision.
+    """
+    by_date = changes_by_date(direct)
+    whole = by_date["rows"] >= share * tickers
+    keys = _bar_keys(direct)
+    chained = set().union(*(_bar_keys(b) for b in chain))
+    return Attribution(
+        tickers=tickers,
+        whole=by_date[whole].reset_index(drop=True),
+        scattered=by_date[~whole].reset_index(drop=True),
+        pairs=len(chain),
+        chain_rows=len(chained),
+        found_in_chain=len(keys & chained),
+        undone=len(chained - keys),
+    )
+
+
+def snapshot_attribution(raw_root: Path, source: str, earlier: str, later: str, rules: Rules | None) -> Attribution:
+    """`attribute` on the raw snapshots: the two named, and every complete one between them."""
+    old, new = raw_root / source / earlier, raw_root / source / later
+    for path in (old, new):
+        if not cache.is_complete(path):
+            raise FileNotFoundError(f"{path} is missing or incomplete")
+    chain = [bar_changes(a, b, rules) for a, b in snapshot_pairs(raw_root, source, earlier) if b.name <= later]
+    tickers = len(set(PriceSnapshot.open(old).tickers()) & set(PriceSnapshot.open(new).tickers()))
+    return attribute(bar_changes(old, new, rules), chain, tickers)
+
+
 def snapshots(log: Iterable[Mapping[str, Any]]) -> set[str]:
     return {e["price_snapshot"] for e in log}
 
@@ -197,18 +278,67 @@ def phase_section(phase: str, earlier: list[Mapping[str, Any]], later: list[Mapp
     return "\n".join(lines) + "\n"
 
 
-def report(sections: Mapping[str, tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]], earlier_snapshot: str, later_snapshot: str) -> str:
-    """The whole report: a table per phase, from each phase's earlier and later entries."""
+def attribution_section(a: Attribution, earlier_snapshot: str, later_snapshot: str) -> str:
+    """The report's attribution: counts and dates only."""
+    whole_rows, scattered_rows = int(a.whole["rows"].sum()), int(a.scattered["rows"].sum())
+    total = whole_rows + scattered_rows
+    lines = [
+        "## Attribution",
+        "",
+        (
+            f"The bars of the snapshot of {later_snapshot} that differ from those of {earlier_snapshot} on the dates both hold, "
+            f"read with today's rules as the drift report reads them. {a.tickers} tickers are in both."
+        ),
+        "",
+        f"- {total} bars on {len(a.whole) + len(a.scattered)} dates differ.",
+        (
+            f"- {len(a.whole)} dates were rewritten whole, {whole_rows} bars: a date counts as whole when at least "
+            f"{WHOLE_DATE_SHARE:.0%} of the tickers in both changed a bar on it."
+        ),
+        f"- The other {scattered_rows} bars are scattered over {len(a.scattered)} dates. {int(a.scattered['close'].sum())} of them change the close.",
+        "",
+    ]
+    if len(a.whole):
+        lines += [
+            "The dates rewritten whole, with the bars changed and how many of them change each field:",
+            "",
+            "| Date | Bars | " + " | ".join(f.capitalize() for f in COUNTED_FIELDS) + " |",
+            "|---" * (2 + len(COUNTED_FIELDS)) + "|",
+        ]
+        for r in a.whole.itertuples(index=False):
+            lines.append(f"| {pd.Timestamp(r.date):%Y-%m-%d} | {r.rows} | " + " | ".join(str(getattr(r, f)) for f in COUNTED_FIELDS) + " |")
+        lines.append("")
+    missed = total - a.found_in_chain
+    lines += [
+        f"The {a.pairs} pairs of daily snapshots between them, each against the one before as the drift reports compare them, "
+        f"changed {a.chain_rows} distinct bars. {a.found_in_chain} of the {total} bars that differ overall are among them"
+        + (f", and {missed} are not, which the chain should have caught." if missed else ".")
+        + f" {a.undone} bars a pair changed no longer differ: a later snapshot changed them back.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def report(
+    sections: Mapping[str, tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]],
+    earlier_snapshot: str,
+    later_snapshot: str,
+    attribution: Attribution | None = None,
+) -> str:
+    """The whole report: a table per phase, from each phase's earlier and later entries, then the attribution."""
     head = [
         f"# Rebuild tolerance: snapshot {later_snapshot} against {earlier_snapshot}",
         "",
         f"The experiment logs of phases 2 to 5 rebuilt from the snapshot of {later_snapshot}, against the published logs, from the snapshot of {earlier_snapshot}.",
+        "",
         "Entries match by `config_id`. A difference is the absolute difference of a metric between the two entries; a metric that is null on one side only counts as `inf`.",
         "Strings, such as a model's file and hash, are not compared. A metric keyed by a number, such as the turnover at each partial-adjustment rate, is one row, `.*`.",
         "Where no entry differs, no entry is named.",
         "",
+        "",
     ]
-    return "\n".join(head) + "\n".join(phase_section(p, *sections[p]) + "\n" for p in sections)
+    tail = "\n" + attribution_section(attribution, earlier_snapshot, later_snapshot) if attribution is not None else ""
+    return "\n".join(head) + "\n".join(phase_section(p, *sections[p]) + "\n" for p in sections) + tail
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -244,7 +374,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{phase}: {err}.{shifted_dates(earlier, later)}", file=sys.stderr)
             return 1
         sections[phase] = (earlier, later)
-    text = report(sections, earlier_snapshot, later_snapshot)
+    cfg = load_config("data", root)
+    source = cfg["source"]["name"]
+    try:
+        attribution = snapshot_attribution(raw_store(cfg["paths"]["raw"], root), source, earlier_snapshot, later_snapshot, price_rules(source, root))
+    except FileNotFoundError as err:
+        print(f"the attribution needs both snapshots in the raw store: {err}", file=sys.stderr)
+        return 1
+    text = report(sections, earlier_snapshot, later_snapshot, attribution)
     out = published / "tolerance" / f"{later_snapshot}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text)
