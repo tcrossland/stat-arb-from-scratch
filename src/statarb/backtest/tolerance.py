@@ -323,9 +323,10 @@ def report(
     sections: Mapping[str, tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]],
     earlier_snapshot: str,
     later_snapshot: str,
-    attribution: Attribution | None = None,
+    attribution: Attribution | str | None = None,
 ) -> str:
-    """The whole report: a table per phase, from each phase's earlier and later entries, then the attribution."""
+    """The whole report: a table per phase, from each phase's earlier and later entries, then the attribution,
+    or the reason it was not measured."""
     head = [
         f"# Rebuild tolerance: snapshot {later_snapshot} against {earlier_snapshot}",
         "",
@@ -337,7 +338,12 @@ def report(
         "",
         "",
     ]
-    tail = "\n" + attribution_section(attribution, earlier_snapshot, later_snapshot) if attribution is not None else ""
+    if isinstance(attribution, Attribution):
+        tail = "\n" + attribution_section(attribution, earlier_snapshot, later_snapshot)
+    elif attribution:
+        tail = f"\n## Attribution\n\nNot measured: {attribution}.\n"
+    else:
+        tail = ""
     return "\n".join(head) + "\n".join(phase_section(p, *sections[p]) + "\n" for p in sections) + tail
 
 
@@ -379,8 +385,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         attribution = snapshot_attribution(raw_store(cfg["paths"]["raw"], root), source, earlier_snapshot, later_snapshot, price_rules(source, root))
     except FileNotFoundError as err:
-        print(f"the attribution needs both snapshots in the raw store: {err}", file=sys.stderr)
-        return 1
+        # A reader rebuilding from their own snapshot has no copy of the one behind the published logs.
+        attribution = f"the attribution needs both snapshots in the raw store, and {err}"
+        print(f"no attribution: {err}", file=sys.stderr)
     text = report(sections, earlier_snapshot, later_snapshot, attribution)
     out = published / "tolerance" / f"{later_snapshot}.md"
     out.parent.mkdir(parents=True, exist_ok=True)

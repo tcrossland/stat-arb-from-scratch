@@ -226,13 +226,15 @@ def test_the_runner_writes_the_report_named_for_the_later_snapshot(root) -> None
     assert "## Attribution" in text and "- 1 bars on 1 dates differ." in text
 
 
-def test_the_runner_stops_without_the_snapshots_in_the_raw_store(root, tmp_path, monkeypatch, capsys) -> None:
+def test_without_the_snapshots_the_report_says_the_attribution_was_not_measured(root, tmp_path, monkeypatch, capsys) -> None:
     _write_logs(root)
     monkeypatch.setattr(tolerance, "snapshot_attribution", snapshot_attribution)
     monkeypatch.setenv("STATARB_RAW", str(tmp_path / "empty"))
-    assert tolerance.main([]) == 1
-    assert "needs both snapshots in the raw store" in capsys.readouterr().err
-    assert not (root / "reports" / "tolerance").exists()
+    assert tolerance.main([]) == 0
+    assert "no attribution" in capsys.readouterr().err
+    text = (root / "reports" / "tolerance" / "2026-12-15.md").read_text()
+    assert all(f"## {p}" in text for p in tolerance.PHASES)
+    assert "## Attribution\n\nNot measured: the attribution needs both snapshots in the raw store, and " in text
 
 
 def test_the_runner_stops_on_an_entry_on_one_side_only(root, capsys) -> None:
