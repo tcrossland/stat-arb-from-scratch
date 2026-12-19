@@ -1,6 +1,6 @@
 # The rebuild tolerance, and three changes to the forward runs' checks
 
-Status: in progress. Planned 2026-12-09 and revised 2026-12-18; steps 1 and 2 built in pull requests 56 and 57, step 3 in pull request 58, step 4's pull made on 2026-12-18 and the step done once the reports of 2026-12-20 hold the new sections, step 5 built, steps 6 and 7 not started. Taken up from the backlog items "Tolerance for a rebuild from another snapshot", whose trigger, a daily-job snapshot four weeks past the pinned one of 2026-11-16, arrived with the snapshot of 2026-12-15 (the job downloads none on Sundays and Mondays, so there is no snapshot of 2026-12-14), and "Revisions by date in the drift report", which that measurement triggers. It also takes the first action of "Market exposure in the drift report", whose second stays in the [backlog](../backlog.md#market-exposure-in-the-drift-report) for the forward run's review, and adds a lock that was never a backlog item.
+Status: in progress. Planned 2026-12-09 and revised 2026-12-18; steps 1 and 2 built in pull requests 56 and 57, step 3 in pull request 58, step 4's pull made on 2026-12-18 and the step done once the reports of 2026-12-20 hold the new sections, step 5 built in pull request 59, step 6 run on 2026-12-19, the runners from `b90b182` and the comparison from `078cf5c`, with the attribution built beside it, and step 7 written. The plan is done once step 4 is. Taken up from the backlog items "Tolerance for a rebuild from another snapshot", whose trigger, a daily-job snapshot four weeks past the pinned one of 2026-11-16, arrived with the snapshot of 2026-12-15 (the job downloads none on Sundays and Mondays, so there is no snapshot of 2026-12-14), and "Revisions by date in the drift report", which that measurement triggers. It also takes the first action of "Market exposure in the drift report", whose second stays in the [backlog](../backlog.md#market-exposure-in-the-drift-report) for the forward run's review, and adds a lock that was never a backlog item.
 
 ## Purpose
 
@@ -79,4 +79,4 @@ The model for each step is a suggestion, from what the step asks for rather than
 
 ## Open points
 
-- Whether a later snapshot's phase 0 build passes every data-quality rule unchanged. If a rule fails on revised data, that is a finding for the report, not a reason to change the rule.
+- Whether a later snapshot's phase 0 build passes every data-quality rule unchanged. If a rule fails on revised data, that is a finding for the report, not a reason to change the rule. Settled on 2026-12-19: the build from the snapshot of 2026-12-15 passed every rule.

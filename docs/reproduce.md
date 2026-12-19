@@ -187,4 +187,13 @@ Every backtest result from phase 2 is logged with its configuration and `config_
 
 - **Whatever your snapshot,** your logs have the same `config_id`s as the committed ones, and each report counts the same trials: both come from the configuration alone, not the data.
 - **On the snapshot behind the published results,** every report and chart rebuilds byte for byte. Only someone who has that snapshot can check this, since it is not redistributed.
-- **On a snapshot you downloaded,** Alpaca's revisions to old data move the numbers, so they match the published ones closely, not exactly. Compare entries by `config_id`. How closely is not yet measured: that needs the reports rebuilt from two snapshots taken weeks apart, and the result will be stated here ([plan](plans/rebuild-tolerance.md)). The phase 6 drift report's revision check measures the same thing.
+- **On a snapshot you downloaded,** Alpaca's revisions to old data move the numbers, so they match the published ones closely, not exactly. Compare entries by `config_id`. [The rebuild tolerance report](../reports/tolerance/2026-12-15.md) says how closely: for every metric of phases 2 to 5, the largest difference between the published logs and a rebuild from a snapshot taken four weeks later, the entry it falls on, and the dates Alpaca rewrote in between. Phases 2 to 4 moved little. Phase 5 moved more, since its walk-forward chose other settings in some blocks. It is one measurement over four weeks; a snapshot taken longer after the published one will differ more. The phase 6 drift report's revision check follows the revisions as they arrive.
+
+  To measure your own snapshot the same way, put its date and digest in `[source]` of `config/tolerance/data.toml` and its date in the three folder names under `[paths]`, then rebuild phases 0 to 5 under that overlay and run the comparison last:
+
+  ```bash
+  export STATARB_CONFIG_OVERLAY=config/tolerance
+  uv run python -m statarb.data.build && uv run python -m statarb.factors.build && uv run python -m statarb.factors.build --model pca && uv run python -m statarb.backtest.run && uv run python -m statarb.backtest.cost_run && uv run python -m statarb.portfolio.run && uv run python -m statarb.models.run && uv run python -m statarb.backtest.tolerance
+  ```
+
+  The rebuild writes under `data/derived/` and leaves the committed logs alone. The comparison writes `reports/tolerance/<your snapshot>.md`. Its attribution needs the snapshot behind the published logs, which is not redistributed, so your report says it was not measured.
