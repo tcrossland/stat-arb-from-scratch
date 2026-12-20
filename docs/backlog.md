@@ -10,10 +10,6 @@ Deferred work, variants and open questions: anything not being built now.
 - The list is walked at each phase review, and whenever a trigger arrives or the backlog is triaged. An item leaves by being taken up in a brief or a plan, turned into a decision record if it changes scope, data source or methodology, retriggered, or deleted. The review, or the commit that changes the backlog, says which.
 - An item's title is fixed once written: reviews and decision records refer to items by title.
 
-## Now
-
-- "Tolerance for a rebuild from another snapshot" and "Revisions by date in the drift report", with the drift report's measures from "Market exposure in the drift report" and a lock for the reproduction checks run by hand: [the plan](plans/rebuild-tolerance.md).
-
 ## Next
 
 ### The forward run's review
@@ -26,7 +22,7 @@ Deferred work, variants and open questions: anything not being built now.
   The momentum paths ([decision record 0010](decisions/0010-momentum-forward-run.md)) are dollar-neutral, not beta-neutral, and their backtests carry market risk: total-return momentum's model beta averaged 0.054 with a standard deviation of 0.17, and residual momentum's −0.036 with 0.11. Their live realised betas over the same days, about 0.20 and 0.05, are within that spread.
 
   The drift report compares signal, turnover, exposure, IC and P&L with the backtest, but nothing about market exposure.
-- **Action:** the drift report's measures are being built under [the rebuild tolerance plan](plans/rebuild-tolerance.md): each run's model beta and sector exposure per day, the volatility of its fitted return split into market and sector parts, and the realised correlation and beta of its daily net return with the market ETF's open-to-open return, all per dollar of gross and each against the reference windows. In the forward run's review, report the realised beta of each run with its standard error, and say whether the reversal book's market dependence is in the backtest or new.
+- **Action:** the drift report's measures were built under [the rebuild tolerance plan](plans/archive/rebuild-tolerance.md): each run's model beta and sector exposure per day, the volatility of its fitted return split into market and sector parts, and the realised correlation and beta of its daily net return with the market ETF's open-to-open return, all per dollar of gross and each against the reference windows. In the forward run's review, report the realised beta of each run with its standard error, and say whether the reversal book's market dependence is in the backtest or new.
 
 #### Cash-out for names whose prices stop
 

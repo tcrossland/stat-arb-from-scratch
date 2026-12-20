@@ -1,4 +1,4 @@
-# The rebuild tolerance's overlay (docs/plans/rebuild-tolerance.md): the phase 0 to 5 runners rebuilt from the
+# The rebuild tolerance's overlay (docs/plans/archive/rebuild-tolerance.md): the phase 0 to 5 runners rebuilt from the
 # snapshot of 2026-12-15 into folders of their own. Use it as
 #   STATARB_CONFIG_OVERLAY=config/tolerance uv run python -m <runner>
 # A reader rebuilding from their own snapshot changes `snapshot`, `digest` and the three folders.
