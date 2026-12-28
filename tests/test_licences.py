@@ -37,7 +37,7 @@ EXCEPTIONS: dict[str, str] = {
     # marimo (explore group). Its classifiers name Public Domain, BSD and GPL. COPYING.rst dedicates most files to
     # the public domain, releases the listed exceptions under BSD-2-Clause, and puts only tools/editors/emacs/rst.el
     # under GPL-3.0-or-later; that file is not in the wheel (absent from its RECORD), which ships the GPL text only.
-    # Read for docutils 0.23; read again when uv.lock moves it.
+    # Read for docutils 0.23.2; read again when uv.lock moves it.
     "docutils": "LicenseRef-Public-Domain AND BSD-2-Clause",
 }
 
