@@ -1,0 +1,86 @@
+<h2 class="sr-only">Cumulative net P&amp;L of the three forward runs, with dotted lines across weekdays without a ledger day.</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 8px; font-size: 12px; color: var(--text-secondary);">
+  <span style="display: flex; align-items: center; gap: 4px;"><span class="sw" style="width: 10px; height: 10px; border-radius: 2px; background: #257de0;"></span>Reversal</span>
+  <span style="display: flex; align-items: center; gap: 4px;"><span class="sw" style="width: 10px; height: 10px; border-radius: 2px; background: #f47230;"></span>Total-return momentum</span>
+  <span style="display: flex; align-items: center; gap: 4px;"><span class="sw" style="width: 10px; height: 10px; border-radius: 2px; background: #00b894;"></span>Residual momentum</span>
+  <span style="display: flex; align-items: center; gap: 6px;"><span style="width: 20px; border-top: 2px dotted var(--text-secondary);"></span>Weekday without a ledger day</span>
+</div>
+<div style="position: relative; width: 100%; height: 360px;">
+  <canvas id="cumPnl" role="img" aria-label="Line chart of cumulative net P&amp;L in US dollars"></canvas>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+const rows = `
+__ROWS__
+`.trim().split('\n').map(line => line.split(','));
+const DAY = 86400000;
+const xs = rows.map(r => Date.parse(r[0] + 'T00:00:00Z') / DAY);
+const runs = ['Reversal', 'Total-return', 'Residual'].map((name, i) => {
+  const pts = rows.map((r, k) => ({ x: xs[k], y: r[i + 1] })).filter(p => p.y).map(p => ({ x: p.x, y: Number(p.y) }));
+  return { name, pts, last: pts[pts.length - 1] };
+});
+const weekday = d => new Date(d * DAY).getUTCDay();
+const skipsWeekday = (a, b) => {
+  for (let d = a + 1; d < b; d++) if (weekday(d) !== 0 && weekday(d) !== 6) return true;
+  return false;
+};
+const mode = document.documentElement.dataset.mode;
+const dark = mode ? mode === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+const colors = dark ? ['#338ced', '#e76624', '#00a888'] : ['#257de0', '#f47230', '#00b894'];
+document.querySelectorAll('.sw').forEach((e, i) => { e.style.background = colors[i]; });
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const ink = css('--text-secondary'), surface = css('--surface-1');
+const grid = dark ? '#303030' : '#e7e7e7', base = dark ? '#474747' : '#c2c2c2';
+const fmtDay = (x, year) => new Date(x * DAY).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year, timeZone: 'UTC' });
+const usd = v => (v < 0 ? '-' : '') + '$' + Math.abs(Math.round(v)).toLocaleString('en-GB');
+const usdK = v => (Math.round(v / 1000) === 0 ? '$0' : (v < 0 ? '-' : '') + '$' + Math.abs(Math.round(v / 1000)) + 'k');
+const extreme = (r, pick) => r.pts.reduce((a, b) => (pick(a.y, b.y) === a.y ? a : b));
+const say = p => usd(p.y) + ' on ' + fmtDay(p.x, 'numeric');
+const canvas = document.getElementById('cumPnl');
+canvas.setAttribute('aria-label', 'Line chart of cumulative net P&L in US dollars. ' + runs.map(r =>
+  r.name + ': low ' + say(extreme(r, Math.min)) + ', high ' + say(extreme(r, Math.max)) + ', last ' + say(r.last)).join('. ') + '.');
+const overlay = {
+  id: 'overlay',
+  beforeDatasetsDraw(c) {
+    const t = c.tooltip;
+    if (!t || !t.opacity || !t.dataPoints || !t.dataPoints.length) return;
+    const x = t.dataPoints[0].element.x, g = c.ctx;
+    g.save(); g.strokeStyle = base; g.lineWidth = 1; g.beginPath(); g.moveTo(x, c.chartArea.top); g.lineTo(x, c.chartArea.bottom); g.stroke(); g.restore();
+  },
+  afterDatasetsDraw(c) {
+    const g = c.ctx, gap = 15;
+    const labels = runs.map((r, i) => {
+      const pts = c.getDatasetMeta(i).data, p = pts[pts.length - 1];
+      return { text: r.name + ' ' + usdK(r.last.y), x: c.chartArea.right + 10, y: p.y };
+    }).sort((a, b) => a.y - b.y);
+    for (let pass = 0; pass < 20; pass++) for (let i = 1; i < labels.length; i++) {
+      const push = (gap - (labels[i].y - labels[i - 1].y)) / 2;
+      if (push > 0) { labels[i - 1].y -= push; labels[i].y += push; }
+    }
+    g.save(); g.fillStyle = ink; g.font = '12px ' + (css('--font-sans') || 'sans-serif'); g.textBaseline = 'middle';
+    labels.forEach(l => g.fillText(l.text, l.x, l.y));
+    g.restore();
+  }
+};
+new Chart(canvas, {
+  type: 'line',
+  data: { datasets: runs.map((r, i) => ({
+    label: r.name, data: r.pts, borderColor: colors[i], backgroundColor: colors[i], borderWidth: 2, borderJoinStyle: 'round', tension: 0, clip: 8,
+    pointRadius: r.pts.map((_, k) => (k === r.pts.length - 1 ? 4 : 0)), pointHoverRadius: 4, pointBorderColor: surface, pointBorderWidth: 1.5,
+    segment: { borderDash: s => (skipsWeekday(s.p0.parsed.x, s.p1.parsed.x) ? [2, 4] : undefined) }
+  })) },
+  options: {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    layout: { padding: { right: 125, top: 8 } },
+    interaction: { mode: 'nearest', axis: 'x', intersect: false },
+    plugins: { legend: { display: false }, tooltip: { callbacks: { title: t => (t.length ? fmtDay(t[0].parsed.x, 'numeric') : ''), label: t => ' ' + t.dataset.label + ': ' + usd(t.parsed.y) } } },
+    scales: {
+      x: { type: 'linear', min: xs[0], max: xs[xs.length - 1], grid: { display: false }, border: { color: base },
+        afterBuildTicks: a => { a.ticks = xs.filter(x => weekday(x) === 1).map(value => ({ value })); },
+        ticks: { color: ink, maxRotation: 0, callback: x => fmtDay(x) } },
+      y: { grace: '5%', border: { display: false }, grid: { color: c => (c.tick.value === 0 ? base : grid) }, ticks: { color: ink, maxTicksLimit: 8, callback: usdK } }
+    }
+  },
+  plugins: [overlay]
+});
+</script>
