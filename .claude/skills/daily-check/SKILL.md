@@ -85,13 +85,16 @@ Each processed session also writes a note: `$CLONE/reports/phase-06/daily/<sessi
 
 ## 5. Plot the cumulative P&L
 
-Get every ledger day of all three runs in one command:
+Fill the chart template beside this file with every ledger day of the three runs, one row a day:
 
 ```bash
-for p in reversal total-return residual; do STATARB_LEDGER_ROOT="$CLONE" STATARB_LEDGER=$p duckdb -no-agent -csv -noheader -init notebooks/ledger.sql -c "SELECT '$p' AS path, strftime(date, '%Y-%m-%d') AS date, round(cumulative_net_usd)::BIGINT AS cum FROM pnl ORDER BY date" 2>/dev/null | grep "^$p,"; done | { echo path,date,cum; cat; }
+T=.claude/skills/daily-check/cumulative-pnl.html
+sed '/^__ROWS__$/,$d' $T; for p in reversal total-return residual; do STATARB_LEDGER_ROOT="$CLONE" STATARB_LEDGER=$p duckdb -no-agent -csv -noheader -init notebooks/ledger.sql -c "SELECT '$p' AS path, strftime(date, '%Y-%m-%d') AS date, round(cumulative_net_usd)::BIGINT AS cum FROM pnl ORDER BY date" 2>/dev/null | grep "^$p,"; done | awk -F, '{ v[$1, $2] = $3; d[$2] } END { for (k in d) print k "," v["reversal", k] "," v["total-return", k] "," v["residual", k] }' | sort; sed '1,/^__ROWS__$/d' $T
 ```
 
-Where a chart tool is available, draw one line chart with `date` across, `cum` up and a line for each `path`, from that command's output, without retyping the rows. Without one, give a table of each run's latest, peak and low.
+Pass the output, unchanged, to the inline widget tool (`show_widget`, after its `read_me`). It joins consecutive ledger days with a solid line, weekends included, and dots the line across a weekday that has none. Check each such weekday is a market holiday: a missing session would be dotted the same way. A run that is behind the others has an empty cell, and its line stops early.
+
+Without a widget tool, draw one line chart in whatever chart tool there is, with `date` across and a line for each run, and pass on what it says about gaps. Without either, give a table of each run's latest, peak and low. The filled template holds ledger figures, so never save it in the repository.
 
 ## 6. Interpret
 
